@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Cara Kerja Turbo Mobil — Cutaway</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#07090d}
+  #gl{position:absolute;inset:0}
+  #overlay{position:absolute;inset:0;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="gl"></div>
+<canvas id="overlay" width="1280" height="720"></canvas>
+<script type="module">
+import * as T from "three";
+
+const W=1280,H=720,DUR=24;
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const lerp=(a,b,t)=>a+(b-a)*t;
+const smooth=(a,b,t)=>{const x=clamp((t-a)/(b-a));return x*x*(3-2*x)};
+const env=(a,b,c,d,t)=>smooth(a,b,t)*(1-smooth(c,d,t));
+const fract=v=>v-Math.floor(v);
+
+const renderer=new T.WebGLRenderer({antialias:true,alpha:true});
+renderer.setSize(W,H,false);
+renderer.setPixelRatio(1);
+renderer.localClippingEnabled=true;
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=T.PCFSoftShadowMap;
+document.getElementById("gl").appendChild(renderer.domElement);
+
+const scene=new T.Scene();
+scene.fog=new T.Fog(0x07090d,14,26);
+const camera=new T.PerspectiveCamera(38,W/H,0.1,100);
+
+scene.add(new T.HemisphereLight(0xdfeaff,0x1a140e,1.15));
+const sun=new T.DirectionalLight(0xfff2df,2.6);
+sun.position.set(-5,7,6); sun.castShadow=true;
+sun.shadow.mapSize.set(1024,1024);
+scene.add(sun);
+const rim=new T.DirectionalLight(0x9fc4ff,1.5); rim.position.set(6,3,-6); scene.add(rim);
+const hotLight=new T.PointLight(0xff6a1a,0,7); hotLight.position.set(-1.5,0.4,1.6); scene.add(hotLight);
+const coolLight=new T.PointLight(0x2fb9ff,0,7); coolLight.position.set(1.7,0.4,1.6); scene.add(coolLight);
+
+// Cut plane: removes the front half (z > constant) of the housings.
+const cutPlane=new T.Plane(new T.Vector3(0,0,-1),10);
+const cutMats=[];
+function mat(color,metalness=0.65,roughness=0.34,extra={}){
+  const m=new T.MeshStandardMaterial({color,metalness,roughness,...extra});
+  return m;
+}
+function cutMat(color,metalness=0.6,roughness=0.38,extra={}){
+  const m=mat(color,metalness,roughness,extra);
+  m.clippingPlanes=[cutPlane]; m.clipShadows=true; m.side=T.DoubleSide;
+  cutMats.push(m); return m;
+}
+const steel=mat(0x9fb0bd,0.85,0.28);
+const darkSteel=mat(0x4b5560,0.8,0.42);
+const turbineMat=mat(0xc7a06a,0.9,0.3,{emissive:0xff4400,emissiveIntensity:0});
+const compressorMat=mat(0xd7e6f2,0.92,0.2,{emissive:0x0a5f8a,emissiveIntensity:0});
+const housingHot=cutMat(0x8a5a44,0.55,0.5,{emissive:0xff3300,emissiveIntensity:0.04});
+const housingCool=cutMat(0xb9c9d6,0.75,0.32);
+const centerMat=cutMat(0x6d7a86,0.8,0.36);
+const pipeHot=mat(0x7d4b36,0.6,0.5,{emissive:0xff3300,emissiveIntensity:0.05});
+const pipeCool=mat(0xaebfcd,0.8,0.3);
+const pipeBoost=mat(0x3f8f6f,0.55,0.38,{emissive:0x0a5c3a,emissiveIntensity:0});
+const engineMat=mat(0x39434e,0.65,0.45,{emissive:0x123a5c,emissiveIntensity:0});
+const rubber=mat(0x15181c,0.1,0.85);
+
+const root=new T.Group(); scene.add(root);
+const turbo=new T.Group(); turbo.position.set(-0.35,0.15,0); root.add(turbo);
+
+function mesh(parent,geo,material,x=0,y=0,z=0){
+  const m=new T.Mesh(geo,material);
+  m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true;
+  parent.add(m); return m;
+}
+function cylX(parent,material,x,y,z,r,len,seg=40){
+  const m=mesh(parent,new T.CylinderGeometry(r,r,len,seg),material,x,y,z);
+  m.rotation.z=Math.PI/2; return m;
+}
+function tube(parent,material,points,r){
+  const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+  return mesh(parent,new T.TubeGeometry(curve,48,r,14),material);
+}
+
+// Ground
+const ground=mesh(root,new T.CircleGeometry(9,48),mat(0x11161d,0.2,0.9),0,-2.25,-0.5);
+ground.rotation.x=-Math.PI/2; ground.castShadow=false;
+const grid=new T.GridHelper(16,32,0x2a3644,0x1a232f);
+grid.position.y=-2.24; root.add(grid);
+
+// ---- Turbo core ----
+const TX=-1.45, CX=1.45; // turbine / compressor wheel x positions
+// Center bearing housing
+cylX(turbo,centerMat,0,0,0,0.58,1.25);
+cylX(turbo,darkSteel,0,0.62,0,0.13,0.35); // oil feed boss (visual)
+const oilLine=tube(turbo,steel,[[0,0.7,0],[0,1.25,0.15],[0.5,1.6,0.2]],0.055);
+// Shaft
+const shaft=cylX(turbo,steel,0,0,0,0.15,3.1);
+
+function makeWheel(material,dir){
+  const wheel=new T.Group();
+  const hub=cylX(wheel,material,0,0,0,0.34,0.42);
+  const nose=mesh(wheel,new T.ConeGeometry(0.3,0.5,32),material,dir*0.42,0,0);
+  nose.rotation.z=dir>0?-Math.PI/2:Math.PI/2;
+  const bladeGeo=new T.BoxGeometry(0.3,0.92,0.055);
+  bladeGeo.translate(0,0.62,0);
+  for(let i=0;i<11;i++){
+    const holder=new T.Group();
+    holder.rotation.x=(i/11)*Math.PI*2;
+    const blade=new T.Mesh(bladeGeo,material);
+    blade.rotation.y=dir*0.62;
+    blade.castShadow=true;
+    holder.add(blade); wheel.add(holder);
+  }
+  // back disc
+  cylX(wheel,material,-dir*0.24,0,0,1.02,0.1,48);
+  return wheel;
+}
+const turbine=makeWheel(turbineMat,-1); turbine.position.x=TX; turbo.add(turbine);
+const compressor=makeWheel(compressorMat,1); compressor.position.x=CX; turbo.add(compressor);
+
+// Volute housings (torus around X axis) + back plates, clipped for cutaway
+function housing(x,material){
+  const g=new T.Group(); g.position.x=x; turbo.add(g);
+  const volute=mesh(g,new T.TorusGeometry(1.08,0.44,22,56),material);
+  volute.rotation.y=Math.PI/2;
+  const plate=cylX(g,material,Math.sign(x)*0.42,0,0,1.28,0.16,56);
+  const lip=mesh(g,new T.TorusGeometry(1.28,0.07,12,56),material,Math.sign(x)*0.5,0,0);
+  lip.rotation.y=Math.PI/2;
+  return g;
+}
+housing(TX,housingHot);
+housing(CX,housingCool);
+
+// Pipes
+// Exhaust manifold -> turbine inlet (bottom), exhaust out to the left
+tube(root,pipeHot,[[-3.9,-2.0,0],[-3.1,-1.7,0],[-2.2,-1.35,0],[-1.85,-0.75,0]],0.3);
+tube(root,pipeHot,[[-2.35,0.15,0],[-3.3,0.25,0],[-4.2,0.75,0]],0.34);
+// Intake -> compressor (from top right), boost out down to intercooler + engine
+tube(root,pipeCool,[[3.9,1.95,0],[3.0,1.75,0],[2.25,1.15,0],[1.95,0.55,0]],0.3);
+const airFilter=cylX(root,rubber,4.05,2.0,0,0.42,0.55);
+tube(root,pipeBoost,[[1.75,-0.85,0],[2.35,-1.5,0],[3.15,-1.72,0]],0.26);
+
+// Intercooler + engine block (bottom right)
+const cooler=new T.Group(); cooler.position.set(3.35,-1.55,0); root.add(cooler);
+mesh(cooler,new T.BoxGeometry(1.15,0.62,0.34),mat(0x8fa5b5,0.8,0.35));
+for(let i=0;i<6;i++) mesh(cooler,new T.BoxGeometry(1.05,0.045,0.38),darkSteel,0,-0.24+i*0.1,0);
+const engine=new T.Group(); engine.position.set(3.55,-0.55,-0.55); root.add(engine);
+mesh(engine,new T.BoxGeometry(1.5,1.15,1.05),engineMat);
+mesh(engine,new T.BoxGeometry(1.6,0.28,1.12),darkSteel,0,0.68,0);
+for(let i=0;i<4;i++){
+  const plug=cylX(engine,steel,-0.55+i*0.36,0.95,0,0.07,0.3,12);
+  plug.rotation.z=0;
+}
+tube(root,pipeBoost,[[3.35,-1.2,0],[3.5,-0.75,-0.3]],0.2);
+
+// Wastegate actuator
+const wastegate=new T.Group(); wastegate.position.set(-1.9,1.35,0.25); turbo.add(wastegate);
+mesh(wastegate,new T.CylinderGeometry(0.34,0.38,0.3,28),darkSteel);
+tube(turbo,steel,[[-1.9,1.2,0.25],[-1.75,0.75,0.3],[-1.6,0.35,0.2]],0.05);
+
+// ---- Flow particles (deterministic) ----
+function flowSystem(points,color,count=90,size=0.075){
+  const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+  const geo=new T.BufferGeometry();
+  geo.setAttribute("position",new T.BufferAttribute(new Float32Array(count*3),3));
+  const material=new T.PointsMaterial({color,size,transparent:true,opacity:0,depthWrite:false});
+  const pts=new T.Points(geo,material); root.add(pts);
+  return {curve,geo,material,count};
+}
+const exhaustFlow=flowSystem([[-3.9,-2.0,0],[-2.6,-1.55,0],[-1.85,-0.6,0],[-1.8,0.35,0],[-2.6,0.3,0],[-4.2,0.8,0]],0xff7a26,110,0.15);
+const intakeFlow=flowSystem([[4.0,2.0,0],[2.9,1.7,0],[2.0,0.8,0],[1.35,0.15,0]],0x53c8ff,80,0.14);
+const boostFlow=flowSystem([[1.1,-0.5,0],[1.9,-1.25,0],[2.8,-1.68,0],[3.35,-1.45,0],[3.55,-0.75,-0.3]],0x3fe08c,90,0.15);
+function updateFlow(sys,t,speed,opacity){
+  sys.material.opacity=opacity;
+  if(opacity<=0.01) return;
+  const pos=sys.geo.attributes.position;
+  const v=new T.Vector3();
+  for(let i=0;i<sys.count;i++){
+    const u=fract(i/sys.count + t*speed);
+    sys.curve.getPoint(u,v);
+    const wob=0.09*Math.sin(i*12.9898);
+    pos.setXYZ(i,v.x,v.y+wob*0.5,v.z+wob);
+  }
+  pos.needsUpdate=true;
+}
+
+// ---- Overlay (labels, captions, gauge) ----
+const ov=document.getElementById("overlay").getContext("2d");
+const captions=[
+  [0.2,3.9,"Ini turbocharger. Kita belah housing-nya untuk melihat isinya."],
+  [4.1,8.9,"Gas buang panas dari mesin memutar turbine wheel."],
+  [9.1,13.9,"Poros yang sama memutar compressor wheel di sisi lain."],
+  [14.1,18.9,"Udara dipampatkan, didinginkan intercooler, lalu masuk ke mesin."],
+  [19.1,23.9,"Oksigen lebih banyak, tenaga lebih besar. Wastegate menjaga boost tetap aman."],
+];
+function text(str,x,y,size,color="#fff",align="left",weight=700,alpha=1){
+  if(alpha<=0.01)return;
+  ov.save(); ov.globalAlpha=alpha;
+  ov.font=`${weight} ${size}px system-ui, Arial, sans-serif`;
+  ov.textAlign=align; ov.textBaseline="middle";
+  ov.shadowColor="rgba(0,0,0,.65)"; ov.shadowBlur=8;
+  ov.fillStyle=color; ov.fillText(str,x,y);
+  ov.restore();
+}
+function label(str,x,y,tx,ty,color,alpha,align="left"){
+  if(alpha<=0.01)return;
+  ov.save(); ov.globalAlpha=alpha;
+  ov.strokeStyle=color; ov.lineWidth=2.5;
+  ov.beginPath(); ov.moveTo(x,y); ov.lineTo(tx,ty); ov.stroke();
+  ov.fillStyle=color; ov.beginPath(); ov.arc(tx,ty,6,0,Math.PI*2); ov.fill();
+  ov.restore();
+  text(str,x+(align==="left"?0:0),y-22,27,color,align,750,alpha);
+}
+function drawOverlay(t,boost){
+  ov.clearRect(0,0,W,H);
+  // vignette
+  const g=ov.createRadialGradient(W/2,H/2,320,W/2,H/2,860);
+  g.addColorStop(0,"rgba(0,0,0,0)"); g.addColorStop(1,"rgba(0,0,0,.55)");
+  ov.fillStyle=g; ov.fillRect(0,0,W,H);
+
+  const titleA=env(0,0.5,3.4,4.1,t);
+  text("CARA KERJA",56,74,34,"#7fd0ff","left",800,titleA);
+  text("TURBO MOBIL",54,138,76,"#ffffff","left",900,titleA);
+  text("cutaway • gas buang → udara bertekanan",58,192,27,"#c8d6e2","left",600,titleA);
+
+  label("Turbine wheel",250,205,430,330,"#ffb066",env(3.8,4.5,8.6,9.3,t));
+  label("Gas buang",150,585,300,545,"#ff7a26",env(3.8,4.5,8.6,9.3,t));
+  label("Poros (shaft)",560,180,640,330,"#ffffff",env(8.8,9.5,13.6,14.3,t),"center");
+  label("Compressor wheel",880,205,850,330,"#7fd0ff",env(8.8,9.5,13.6,14.3,t),"center");
+  label("Udara masuk",905,105,945,205,"#53c8ff",env(13.8,14.5,18.6,19.3,t),"center");
+  label("Intercooler",1020,520,1065,548,"#3fe08c",env(13.8,14.5,18.6,19.3,t),"center");
+  label("Ke mesin",1085,395,1085,455,"#3fe08c",env(13.8,14.5,23.5,24,t),"center");
+  label("Wastegate",300,150,405,235,"#ffd166",env(18.8,19.5,23.5,24,t));
+
+  // Boost gauge
+  const gx=1135,gy=118,r=64;
+  ov.save();
+  ov.strokeStyle="rgba(255,255,255,.25)"; ov.lineWidth=10;
+  ov.beginPath(); ov.arc(gx,gy,r,Math.PI*0.85,Math.PI*2.15); ov.stroke();
+  ov.strokeStyle="#3fe08c";
+  ov.beginPath(); ov.arc(gx,gy,r,Math.PI*0.85,Math.PI*(0.85+1.3*boost)); ov.stroke();
+  const ang=Math.PI*(0.85+1.3*boost);
+  ov.strokeStyle="#fff"; ov.lineWidth=5;
+  ov.beginPath(); ov.moveTo(gx,gy);
+  ov.lineTo(gx+Math.cos(ang)*(r-14),gy+Math.sin(ang)*(r-14)); ov.stroke();
+  ov.restore();
+  text("BOOST",gx,gy+34,20,"#c8d6e2","center",700,0.95);
+  text((boost*1.4).toFixed(1)+" bar",gx,gy+62,26,"#fff","center",800,0.95);
+  const rpm=Math.round(lerp(18000,165000,boost)/1000);
+  text(rpm+" rb rpm",gx,gy+94,21,"#7fd0ff","center",700,0.9);
+
+  // Power bars (final phase)
+  const pa=env(18.8,19.6,23.6,24,t);
+  if(pa>0.01){
+    text("Tenaga mesin",880,585,24,"#c8d6e2","left",700,pa);
+    ov.save(); ov.globalAlpha=pa;
+    ov.fillStyle="rgba(255,255,255,.18)"; ov.fillRect(880,605,300,20);
+    ov.fillStyle="#3fe08c"; ov.fillRect(880,605,300*(0.45+0.55*boost),20);
+    ov.restore();
+  }
+
+  // Caption pill
+  for(const [a,b,str] of captions){
+    const alpha=env(a,a+0.35,b-0.35,b,t);
+    if(alpha<=0.01) continue;
+    ov.save(); ov.globalAlpha=alpha;
+    let fs=30; ov.font=`650 ${fs}px system-ui, Arial, sans-serif`;
+    while(ov.measureText(str).width>W-220 && fs>20){fs-=2; ov.font=`650 ${fs}px system-ui, Arial, sans-serif`;}
+    const w=Math.min(W-140,ov.measureText(str).width+56);
+    ov.fillStyle="rgba(5,10,16,.78)";
+    ov.beginPath(); ov.roundRect((W-w)/2,H-78,w,54,16); ov.fill();
+    ov.restore();
+    text(str,W/2,H-50,fs,"#ffffff","center",650,alpha);
+  }
+  // progress bar
+  ov.fillStyle="rgba(255,255,255,.18)"; ov.fillRect(0,H-6,W,6);
+  ov.fillStyle="#3fe08c"; ov.fillRect(0,H-6,W*(t/DUR),6);
+}
+
+function seekTo(t){
+  t=clamp(t,0,DUR-0.001);
+  const boost=smooth(3.5,17,t);
+  const cut=smooth(1.0,3.2,t);
+  cutPlane.constant=lerp(10,0.03,cut);
+
+  const spin=t*(2.5+13*boost);
+  turbine.rotation.x=spin;
+  compressor.rotation.x=spin;
+  shaft.rotation.x=spin;
+
+  turbineMat.emissiveIntensity=0.55*env(3.8,4.6,8.8,9.6,t)+0.18*boost;
+  compressorMat.emissiveIntensity=0.55*env(8.8,9.6,13.8,14.6,t)+0.1*boost;
+  housingHot.emissiveIntensity=0.05+0.3*boost;
+  pipeBoost.emissiveIntensity=0.5*env(13.8,14.6,18.8,19.6,t);
+  engineMat.emissiveIntensity=0.45*env(14.5,15.5,23.5,24,t);
+  hotLight.intensity=26*boost;
+  coolLight.intensity=16*env(8.8,10,18.8,20,t);
+
+  updateFlow(exhaustFlow,t,0.16,0.95*env(3.6,4.4,23.5,24,t));
+  updateFlow(intakeFlow,t,0.2,0.95*env(8.6,9.4,23.5,24,t));
+  updateFlow(boostFlow,t,0.18,0.95*env(13.6,14.4,23.5,24,t));
+
+  // Camera: gentle orbit + phase push-ins
+  const orbit=lerp(-0.32,0.3,smooth(0,24,t));
+  const dist=10.6-1.1*smooth(3.5,6,t)+0.7*smooth(18,21,t);
+  camera.position.set(Math.sin(orbit)*dist,2.1+0.5*Math.sin(t*0.22),Math.cos(orbit)*dist);
+  camera.lookAt(0.1,-0.1,0);
+  turbo.rotation.y=0.06*Math.sin(t*0.35);
+
+  renderer.render(scene,camera);
+  drawOverlay(t,boost);
+}
+window.seekTo=seekTo;
+window.render=seekTo;
+window.DUR=DUR;
+seekTo(0);
+window.READY=true;
+</script>
+</body>
+</html>
