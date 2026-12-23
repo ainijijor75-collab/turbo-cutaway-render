@@ -92,58 +92,156 @@ ground.rotation.x=-Math.PI/2; ground.castShadow=false;
 const grid=new T.GridHelper(16,32,0x2a3644,0x1a232f);
 grid.position.y=-2.24; root.add(grid);
 
-// ---- Turbo core ----
-const TX=-1.45, CX=1.45; // turbine / compressor wheel x positions
-// Center bearing housing
-cylX(turbo,centerMat,0,0,0,0.58,1.25);
-cylX(turbo,darkSteel,0,0.62,0,0.13,0.35); // oil feed boss (visual)
-const oilLine=tube(turbo,steel,[[0,0.7,0],[0,1.25,0.15],[0.5,1.6,0.2]],0.055);
-// Shaft
-const shaft=cylX(turbo,steel,0,0,0,0.15,3.1);
+// ---- Turbo core (modeled after a real turbocharger) ----
+// Two snail-shaped volute housings flanking a compact center bearing
+// housing (CHRA). Turbine side: cast-iron, heat-browned. Compressor side:
+// cast aluminium. Axial inlet/outlet bells, tangential volute outlets,
+// clamp bands, backplate bolts, wastegate actuator with rod.
+const TX=-1.02, CX=1.02; // turbine / compressor wheel x positions
 
-function makeWheel(material,dir){
-  const wheel=new T.Group();
-  const hub=cylX(wheel,material,0,0,0,0.34,0.42);
-  const nose=mesh(wheel,new T.ConeGeometry(0.3,0.5,32),material,dir*0.42,0,0);
-  nose.rotation.z=dir>0?-Math.PI/2:Math.PI/2;
-  const bladeGeo=new T.BoxGeometry(0.3,0.92,0.055);
-  bladeGeo.translate(0,0.62,0);
-  for(let i=0;i<11;i++){
-    const holder=new T.Group();
-    holder.rotation.x=(i/11)*Math.PI*2;
-    const blade=new T.Mesh(bladeGeo,material);
-    blade.rotation.y=dir*0.62;
-    blade.castShadow=true;
-    holder.add(blade); wheel.add(holder);
+// Spiral volute: tube whose centerline radius and tube radius both grow
+// around the shaft axis, ending in a tangential outlet — the snail shape.
+function volute(material,x,phase,flip){
+  const turns=0.94, steps=72, ring=20;
+  const pos=[],idx=[];
+  const centers=[];
+  for(let i=0;i<=steps;i++){
+    const u=i/steps;
+    const a=phase+flip*u*turns*Math.PI*2;
+    const R=0.66+0.42*u;               // centerline radius grows
+    const r=0.27+0.21*u;               // tube radius grows
+    centers.push({c:new T.Vector3(x,Math.cos(a)*R,Math.sin(a)*R),r,a});
   }
-  // back disc
-  cylX(wheel,material,-dir*0.24,0,0,1.02,0.1,48);
+  // tangential outlet extension from the fat end
+  const last=centers[centers.length-1];
+  const tang=new T.Vector3(0,-Math.sin(last.a)*flip,Math.cos(last.a)*flip).normalize();
+  for(let i=1;i<=6;i++){
+    centers.push({c:last.c.clone().addScaledVector(tang,i*0.16),r:last.r,a:last.a});
+  }
+  const X=new T.Vector3(1,0,0);
+  centers.forEach((s,i)=>{
+    const prev=centers[Math.max(0,i-1)].c, next=centers[Math.min(centers.length-1,i+1)].c;
+    const tan=next.clone().sub(prev).normalize();
+    const n2=new T.Vector3().crossVectors(tan,X).normalize();
+    for(let j=0;j<=ring;j++){
+      const th=(j/ring)*Math.PI*2;
+      const v=s.c.clone()
+        .addScaledVector(X,Math.cos(th)*s.r)
+        .addScaledVector(n2,Math.sin(th)*s.r);
+      pos.push(v.x,v.y,v.z);
+    }
+  });
+  for(let i=0;i<centers.length-1;i++) for(let j=0;j<ring;j++){
+    const a=i*(ring+1)+j,b=a+ring+1;
+    idx.push(a,b,a+1,b,b+1,a+1);
+  }
+  const geo=new T.BufferGeometry();
+  geo.setAttribute("position",new T.Float32BufferAttribute(pos,3));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  const m=new T.Mesh(geo,material);
+  m.castShadow=true; m.receiveShadow=true;
+  turbo.add(m);
+  return {outlet:last.c.clone().addScaledVector(tang,0.95),tangent:tang};
+}
+function boltCircle(parent,material,x,radius,count,boltR=0.045){
+  for(let i=0;i<count;i++){
+    const a=(i/count)*Math.PI*2;
+    cylX(parent,material,x,Math.cos(a)*radius,Math.sin(a)*radius,boltR,0.09,6);
+  }
+}
+function flange(parent,material,x,y,z,r){
+  cylX(parent,material,x,y,z,r,0.1,40);
+  boltCircle(parent,darkSteel,x+0.03,r*0.82,6,0.04);
+}
+
+// Center bearing housing (CHRA)
+cylX(turbo,centerMat,0,0,0,0.44,1.15,40);
+cylX(turbo,darkSteel,-0.52,0,0,0.5,0.14,40);
+cylX(turbo,darkSteel,0.52,0,0,0.5,0.14,40);
+// oil feed fitting on top + line, oil drain below, coolant ports
+const oilFeed=mesh(turbo,new T.CylinderGeometry(0.11,0.13,0.22,6),steel,0,0.52,0);
+tube(turbo,steel,[[0,0.6,0],[0.05,1.15,0.1],[0.45,1.5,0.15]],0.05);
+mesh(turbo,new T.CylinderGeometry(0.14,0.17,0.3,20),darkSteel,0,-0.55,0);
+cylX(turbo,steel,0.1,0.18,0.44,0.07,0.25,14).rotation.x=Math.PI/2;
+// Shaft
+const shaft=cylX(turbo,steel,0,0,0,0.13,2.35);
+
+// Wheels with lathe-turned hubs and curved blades
+function hubLathe(material,dir){
+  const pts=[];
+  const prof=[[0.02,0.52],[0.16,0.5],[0.26,0.38],[0.34,0.18],[0.4,-0.05],[0.46,-0.28],[0.5,-0.42]];
+  for(const [r,y] of prof) pts.push(new T.Vector2(r,y));
+  const m=new T.Mesh(new T.LatheGeometry(pts,36),material);
+  m.rotation.z=dir>0?-Math.PI/2:Math.PI/2;
+  m.castShadow=true;
+  return m;
+}
+function makeWheel(material,dir,bladeCount,bladeLen,splitter){
+  const wheel=new T.Group();
+  wheel.add(hubLathe(material,dir));
+  // shaft nut
+  cylX(wheel,darkSteel,dir*0.58,0,0,0.13,0.16,6);
+  // back disc (exducer side)
+  cylX(wheel,material,-dir*0.4,0,0,0.98,0.09,48);
+  const bladeGeo=new T.BoxGeometry(0.24,bladeLen,0.04);
+  bladeGeo.translate(0,bladeLen/2+0.18,0);
+  for(let i=0;i<bladeCount;i++){
+    for(const [off,scale] of (splitter?[[0,1],[0.5,0.62]]:[[0,1]])){
+      const holder=new T.Group();
+      holder.rotation.x=((i+off)/bladeCount)*Math.PI*2;
+      const blade=new T.Mesh(bladeGeo,material);
+      blade.scale.y=scale;
+      blade.rotation.y=dir*0.46;          // backsweep
+      blade.rotation.x=0.06;              // lean
+      blade.position.x=dir*0.02;
+      blade.castShadow=true;
+      holder.add(blade); wheel.add(holder);
+    }
+  }
   return wheel;
 }
-const turbine=makeWheel(turbineMat,-1); turbine.position.x=TX; turbo.add(turbine);
-const compressor=makeWheel(compressorMat,1); compressor.position.x=CX; turbo.add(compressor);
+const turbine=makeWheel(turbineMat,-1,11,0.78,false); turbine.position.x=TX; turbo.add(turbine);
+const compressor=makeWheel(compressorMat,1,7,0.82,true); compressor.position.x=CX; turbo.add(compressor);
 
-// Volute housings (torus around X axis) + back plates, clipped for cutaway
-function housing(x,material){
-  const g=new T.Group(); g.position.x=x; turbo.add(g);
-  const volute=mesh(g,new T.TorusGeometry(1.08,0.44,22,56),material);
-  volute.rotation.y=Math.PI/2;
-  const plate=cylX(g,material,Math.sign(x)*0.42,0,0,1.28,0.16,56);
-  const lip=mesh(g,new T.TorusGeometry(1.28,0.07,12,56),material,Math.sign(x)*0.5,0,0);
+// Housings: volute + backplate + clamp band + axial bell
+function housing(x,material,phase,flip){
+  const dir=Math.sign(x);
+  const v=volute(material,x,phase,flip);
+  cylX(turbo,material,x-dir*0.34,0,0,1.14,0.14,56);            // backplate
+  const band=mesh(turbo,new T.TorusGeometry(1.16,0.065,12,56),darkSteel,x-dir*0.3,0,0);
+  band.rotation.y=Math.PI/2;                                     // clamp band
+  boltCircle(turbo,darkSteel,x-dir*0.42,1.02,10);
+  // axial bell (compressor inlet / turbine outlet) with flange
+  const bell=cylX(turbo,material,x+dir*0.52,0,0,0.56,0.55,44);
+  const lip=mesh(turbo,new T.TorusGeometry(0.56,0.06,12,44),material,x+dir*0.8,0,0);
   lip.rotation.y=Math.PI/2;
-  return g;
+  flange(turbo,material,x+dir*0.86,0,0,0.68);
+  return v;
 }
-housing(TX,housingHot);
-housing(CX,housingCool);
+const turbineVolute=housing(TX,housingHot,Math.PI*0.5,1);
+const compressorVolute=housing(CX,housingCool,0.23,-1);
 
-// Pipes
-// Exhaust manifold -> turbine inlet (bottom), exhaust out to the left
-tube(root,pipeHot,[[-3.9,-2.0,0],[-3.1,-1.7,0],[-2.2,-1.35,0],[-1.85,-0.75,0]],0.3);
-tube(root,pipeHot,[[-2.35,0.15,0],[-3.3,0.25,0],[-4.2,0.75,0]],0.34);
-// Intake -> compressor (from top right), boost out down to intercooler + engine
-tube(root,pipeCool,[[3.9,1.95,0],[3.0,1.75,0],[2.25,1.15,0],[1.95,0.55,0]],0.3);
-const airFilter=cylX(root,rubber,4.05,2.0,0,0.42,0.55);
-tube(root,pipeBoost,[[1.75,-0.85,0],[2.35,-1.5,0],[3.15,-1.72,0]],0.26);
+// Wastegate actuator can on a bracket, rod to the turbine-side arm
+const wastegate=new T.Group(); wastegate.position.set(0.55,1.28,0.3); turbo.add(wastegate);
+mesh(wastegate,new T.CylinderGeometry(0.3,0.34,0.26,28),darkSteel);
+mesh(wastegate,new T.CylinderGeometry(0.1,0.1,0.16,14),steel,0,0.2,0);
+tube(turbo,darkSteel,[[0.55,1.12,0.3],[0.2,0.95,0.35],[-0.35,0.9,0.3]],0.045); // bracket
+tube(turbo,steel,[[0.42,1.2,0.3],[-0.5,1.05,0.32],[-1.35,0.95,0.3]],0.035);   // actuator rod
+const wgArm=mesh(turbo,new T.BoxGeometry(0.34,0.07,0.07),darkSteel,-1.45,0.92,0.3);
+wgArm.rotation.z=0.5;
+
+// Pipes (root space; turbo group sits at x=-0.35)
+// Exhaust manifold -> turbine volute inlet (tangential, from below)
+tube(root,pipeHot,[[-3.9,-2.0,0],[-3.0,-1.75,0],[-2.15,-1.3,0],[-1.75,-0.8,0]],0.3);
+mesh(root,new T.BoxGeometry(0.62,0.16,0.62),pipeHot,-1.72,-0.78,0); // inlet flange
+// Downpipe from turbine axial outlet, sweeping down-left
+tube(root,pipeHot,[[-2.12,0.15,-0.5],[-2.95,-0.1,-0.35],[-3.65,-0.85,-0.1],[-4.15,-1.7,0]],0.32);
+// Intake pipe -> compressor axial inlet (from upper right) + air filter
+tube(root,pipeCool,[[3.95,1.9,0],[3.15,1.72,0.1],[2.45,1.2,0.3],[1.95,0.6,0.45],[1.62,0.28,0.52]],0.3);
+const airFilter=cylX(root,rubber,4.1,1.95,0,0.44,0.6);
+mesh(root,new T.TorusGeometry(0.44,0.05,10,32),darkSteel,3.82,1.95,0).rotation.y=Math.PI/2;
+// Boost outlet: compressor volute tangential outlet -> intercooler
+tube(root,pipeBoost,[[0.72,1.42,0.3],[1.65,1.3,0.25],[2.5,0.65,0.1],[3.05,-0.5,0],[3.3,-1.25,0]],0.26);
 
 // Intercooler + engine block (bottom right)
 const cooler=new T.Group(); cooler.position.set(3.35,-1.55,0); root.add(cooler);
@@ -157,11 +255,6 @@ for(let i=0;i<4;i++){
   plug.rotation.z=0;
 }
 tube(root,pipeBoost,[[3.35,-1.2,0],[3.5,-0.75,-0.3]],0.2);
-
-// Wastegate actuator
-const wastegate=new T.Group(); wastegate.position.set(-1.9,1.35,0.25); turbo.add(wastegate);
-mesh(wastegate,new T.CylinderGeometry(0.34,0.38,0.3,28),darkSteel);
-tube(turbo,steel,[[-1.9,1.2,0.25],[-1.75,0.75,0.3],[-1.6,0.35,0.2]],0.05);
 
 // ---- Flow particles (deterministic) ----
 function flowSystem(points,color,count=90,size=0.075){
@@ -228,14 +321,14 @@ function drawOverlay(t,boost){
   text("TURBO MOBIL",54,138,76,"#ffffff","left",900,titleA);
   text("cutaway • gas buang → udara bertekanan",58,192,27,"#c8d6e2","left",600,titleA);
 
-  label("Turbine wheel",250,205,430,330,"#ffb066",env(3.8,4.5,8.6,9.3,t));
+  label("Turbine wheel",235,205,415,325,"#ffb066",env(3.8,4.5,8.6,9.3,t));
   label("Gas buang",150,585,300,545,"#ff7a26",env(3.8,4.5,8.6,9.3,t));
-  label("Poros (shaft)",560,180,640,330,"#ffffff",env(8.8,9.5,13.6,14.3,t),"center");
-  label("Compressor wheel",880,205,850,330,"#7fd0ff",env(8.8,9.5,13.6,14.3,t),"center");
+  label("Poros (shaft)",545,175,585,345,"#ffffff",env(8.8,9.5,13.6,14.3,t),"center");
+  label("Compressor wheel",865,200,735,340,"#7fd0ff",env(8.8,9.5,13.6,14.3,t),"center");
   label("Udara masuk",905,105,945,205,"#53c8ff",env(13.8,14.5,18.6,19.3,t),"center");
   label("Intercooler",1020,520,1065,548,"#3fe08c",env(13.8,14.5,18.6,19.3,t),"center");
   label("Ke mesin",1085,395,1085,455,"#3fe08c",env(13.8,14.5,23.5,24,t),"center");
-  label("Wastegate",300,150,405,235,"#ffd166",env(18.8,19.5,23.5,24,t));
+  label("Wastegate",455,138,600,228,"#ffd166",env(18.8,19.5,23.5,24,t));
 
   // Boost gauge
   const gx=1135,gy=118,r=64;
@@ -306,11 +399,11 @@ function seekTo(t){
   updateFlow(boostFlow,t,0.18,0.95*env(13.6,14.4,23.5,24,t));
 
   // Camera: gentle orbit + phase push-ins
-  const orbit=lerp(-0.32,0.3,smooth(0,24,t));
+  const orbit=lerp(-0.14,0.16,smooth(0,24,t));
   const dist=10.6-1.1*smooth(3.5,6,t)+0.7*smooth(18,21,t);
   camera.position.set(Math.sin(orbit)*dist,2.1+0.5*Math.sin(t*0.22),Math.cos(orbit)*dist);
   camera.lookAt(0.1,-0.1,0);
-  turbo.rotation.y=0.06*Math.sin(t*0.35);
+  turbo.rotation.y=-0.34+0.07*Math.sin(t*0.3);
 
   renderer.render(scene,camera);
   drawOverlay(t,boost);
