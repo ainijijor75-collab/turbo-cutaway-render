@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Movies Lied About Sprinklers</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0a0f16}
+  #gl{position:absolute;inset:0}
+  #overlay{position:absolute;inset:0;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="gl"></div>
+<canvas id="overlay" width="1080" height="1920"></canvas>
+<script type="module">
+import * as T from "three";
+import { RoomEnvironment } from "/node_modules/three/examples/jsm/environments/RoomEnvironment.js";
+
+const W=1080,H=1920,DUR=44;
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const lerp=(a,b,t)=>a+(b-a)*t;
+const smooth=(a,b,t)=>{const x=clamp((t-a)/(b-a));return x*x*(3-2*x)};
+const env=(a,b,c,d,t)=>smooth(a,b,t)*(1-smooth(c,d,t));
+const fract=v=>v-Math.floor(v);
+
+const renderer=new T.WebGLRenderer({antialias:true,alpha:true});
+renderer.setSize(W,H,false); renderer.setPixelRatio(1);
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=T.PCFSoftShadowMap;
+document.getElementById("gl").appendChild(renderer.domElement);
+const scene=new T.Scene();
+scene.fog=new T.Fog(0x0a0f16,20,40);
+const pmrem=new T.PMREMGenerator(renderer);
+scene.environment=pmrem.fromScene(new RoomEnvironment(),0.04).texture;
+scene.environmentIntensity=0.55;
+const camera=new T.PerspectiveCamera(40,W/H,0.1,100);
+scene.add(new T.HemisphereLight(0xeaf4ff,0x1a1410,1.1));
+const sun=new T.DirectionalLight(0xfff0dd,2.4);
+sun.position.set(-6,9,8); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); scene.add(sun);
+const rim=new T.DirectionalLight(0xa8ccff,1.3); rim.position.set(7,4,-6); scene.add(rim);
+const fireLight=new T.PointLight(0xff7722,30,16,1.8); fireLight.position.set(0,-2.4,1.2); scene.add(fireLight);
+
+function dotTexture(){
+  const c=document.createElement("canvas"); c.width=c.height=64;
+  const g=c.getContext("2d");
+  const grad=g.createRadialGradient(32,32,0,32,32,32);
+  grad.addColorStop(0,"rgba(255,255,255,1)"); grad.addColorStop(0.35,"rgba(255,255,255,0.85)");
+  grad.addColorStop(0.7,"rgba(255,255,255,0.28)"); grad.addColorStop(1,"rgba(255,255,255,0)");
+  g.fillStyle=grad; g.fillRect(0,0,64,64);
+  return new T.CanvasTexture(c);
+}
+const dotTex=dotTexture();
+function mat(color,metalness=0.3,roughness=0.45,extra={}){
+  return new T.MeshStandardMaterial({color,metalness,roughness,...extra});
+}
+const brass=mat(0xc9973f,0.95,0.32);
+const brassDark=mat(0xa67c2e,0.95,0.4);
+const chrome=mat(0xd4dde3,0.95,0.2);
+const steelPipe=mat(0x8b98a3,0.85,0.42,{transparent:true,side:T.DoubleSide});
+const waterMat=mat(0x2f9fd8,0.1,0.15,{transparent:true,opacity:0.82});
+const redGlass=mat(0xd81f26,0.1,0.12,{transparent:true,opacity:0.92,emissive:0x550000,emissiveIntensity:0.7});
+const redLiquid=mat(0xff2a30,0.05,0.2,{transparent:true,opacity:0.72,emissive:0x880000,emissiveIntensity:0.9});
+
+const root=new T.Group(); scene.add(root);
+function mesh(parent,geo,material,x=0,y=0,z=0){
+  const m=new T.Mesh(geo,material);
+  m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true;
+  parent.add(m); return m;
+}
+function box(parent,material,w,h,d,x,y,z){return mesh(parent,new T.BoxGeometry(w,h,d),material,x,y,z);}
+function tube(parent,material,points,r,seg=48){
+  const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+  return {mesh:mesh(parent,new T.TubeGeometry(curve,seg,r,12),material),curve};
+}
+
+// ---- Room: ceiling tiles, wall, floor ----
+for(let i=0;i<5;i++) for(let j=0;j<2;j++)
+  box(root,mat((i+j)%2?0x2a3644:0x303f50,0.1,0.85),2.2,0.12,1.7,-4.4+i*2.2,3.55,-1.2+j*1.75);
+for(let i=0;i<6;i++) for(let j=0;j<5;j++)
+  box(root,mat((i+j)%2?0x161f2a:0x1a2532,0.1,0.9),1.85,1.85,0.08,-4.6+i*1.86,-2.6+j*1.86,-3.1);
+const floor=mesh(root,new T.PlaneGeometry(40,24),mat(0x141a22,0.1,0.95),0,-3.55,0);
+floor.rotation.x=-Math.PI/2; floor.castShadow=false;
+
+// ---- Ceiling pipe (X-ray) with pressurized water inside ----
+const pipeGroup=new T.Group(); pipeGroup.position.set(0,3.95,0.55); root.add(pipeGroup);
+const pipeOuter=mesh(pipeGroup,new T.CylinderGeometry(0.42,0.42,11,28,1,true),steelPipe,0,0,0);
+pipeOuter.rotation.z=Math.PI/2;
+const pipeWater=mesh(pipeGroup,new T.CylinderGeometry(0.34,0.34,10.9,24),waterMat,0,0,0);
+pipeWater.rotation.z=Math.PI/2;
+for(const x of [-2.15,0,2.15]){
+  const tee=mesh(pipeGroup,new T.CylinderGeometry(0.5,0.5,0.55,24),brassDark,x,0,0);
+  tee.rotation.z=Math.PI/2;
+  mesh(pipeGroup,new T.CylinderGeometry(0.3,0.3,0.85,20),steelPipe,x,-0.55,0).rotation.x=0; // drop nipple toward viewer plane
+}
+
+// ---- One pendent sprinkler head, real proportions ----
+// Local origin at bulb centre. Threaded inlet up, frame arms down, serrated deflector at bottom.
+function makeHead(isCenter){
+  const g=new T.Group();
+  const bodyMat=isCenter?brass:mat(0xb08a45,0.9,0.42);
+  // threaded inlet + hex wrench flats
+  mesh(g,new T.CylinderGeometry(0.30,0.30,0.62,24),bodyMat,0,1.32,0);
+  for(let i=0;i<4;i++){
+    const ring=mesh(g,new T.TorusGeometry(0.305,0.035,10,28),brassDark,0,1.12+i*0.15,0);
+    ring.rotation.x=Math.PI/2;
+  }
+  mesh(g,new T.CylinderGeometry(0.52,0.52,0.42,6),bodyMat,0,0.86,0); // hex
+  // escutcheon / body bell
+  const bellPts=[[0.30,0.68],[0.55,0.62],[0.62,0.42],[0.55,0.24],[0.40,0.16]].map(p=>new T.Vector2(p[0],p[1]));
+  mesh(g,new T.LatheGeometry(bellPts,36),bodyMat,0,0,0);
+  // water column + plug/seat above bulb (visible in x-ray cut)
+  const col=mesh(g,new T.CylinderGeometry(0.24,0.24,0.85,20),waterMat,0,0.85,-0.02);
+  const plug=mesh(g,new T.CylinderGeometry(0.30,0.34,0.20,24),chrome,0,0.34,0);
+  mesh(g,new T.CylinderGeometry(0.36,0.36,0.07,24),mat(0x333a42,0.6,0.5),0,0.46,0); // seat washer
+  // frame arms: two curved struts from body down to deflector boss
+  for(const s of [-1,1]){
+    tube(g,bodyMat,[[s*0.46,0.42,0],[s*0.58,0.02,0],[s*0.54,-0.58,0],[s*0.30,-1.02,0],[s*0.10,-1.12,0]],0.085,40);
+  }
+  // glass bulb: outer glass, red liquid, tiny bubble near top
+  const bulb=new T.Group(); bulb.position.set(0,-0.28,0); g.add(bulb);
+  const glass=mesh(bulb,new T.CapsuleGeometry(0.165,0.78,8,24),isCenter?redGlass:mat(0xd81f26,0.1,0.15,{transparent:true,opacity:0.92,emissive:0x440000,emissiveIntensity:0.6}),0,0,0);
+  const liquid=mesh(bulb,new T.CapsuleGeometry(0.125,0.68,8,20),redLiquid,0,-0.03,0);
+  const bubble=mesh(bulb,new T.SphereGeometry(0.075,18,14),
+    mat(0xffffff,0.05,0.1,{transparent:true,opacity:0.95,emissive:0xffffff,emissiveIntensity:0.9}),0,0.36,0.10);
+  bubble.scale.set(1,1.35,1); bubble.visible=isCenter;
+  // compression screw boss under bulb
+  mesh(g,new T.CylinderGeometry(0.20,0.24,0.30,20),bodyMat,0,-0.98,0);
+  // serrated deflector disc
+  const deflector=new T.Group(); deflector.position.set(0,-1.28,0); g.add(deflector);
+  mesh(deflector,new T.CylinderGeometry(0.62,0.62,0.07,36),bodyMat,0,0,0);
+  mesh(deflector,new T.CylinderGeometry(0.20,0.34,0.16,24),bodyMat,0,0.10,0);
+  for(let i=0;i<16;i++){
+    const a=i/16*Math.PI*2;
+    const tooth=box(deflector,bodyMat,0.16,0.05,0.22,Math.cos(a)*0.68,-0.03,Math.sin(a)*0.68);
+    tooth.rotation.y=-a; tooth.rotation.z=Math.cos(a)*0.35; tooth.rotation.x=-Math.sin(a)*0.35;
+  }
+  return {g,bulb,glass,liquid,bubble,plug,col,deflector};
+}
+const center=makeHead(true); center.g.position.set(0,1.85,0.55); center.g.scale.setScalar(1.15); root.add(center.g);
+const left=makeHead(false); left.g.position.set(-2.15,2.35,0.55); left.g.scale.setScalar(0.85); root.add(left.g);
+const right=makeHead(false); right.g.position.set(2.15,2.35,0.55); right.g.scale.setScalar(0.85); root.add(right.g);
+
+// pressure arrows pressing on the plug
+const arrowMat=new T.MeshBasicMaterial({color:0xffb066,transparent:true,opacity:0,depthTest:false});
+const arrows=[];
+for(let i=0;i<3;i++){
+  const cone=new T.Mesh(new T.ConeGeometry(0.09,0.28,14),arrowMat);
+  cone.rotation.x=Math.PI; cone.renderOrder=11;
+  cone.position.set(-0.28+i*0.28,3.55,0.95); root.add(cone); arrows.push(cone);
+}
+// crack lines on bulb (appear under pressure)
+const crackMat=new T.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0,depthTest:false});
+const cracks=[];
+for(let i=0;i<7;i++){
+  const c=new T.Mesh(new T.BoxGeometry(0.022,0.42,0.022),crackMat);
+  c.renderOrder=12;
+  const a=i*0.9;
+  c.position.set(Math.cos(a)*0.20,1.32+((i*37)%10)/22,0.55+Math.sin(a)*0.20);
+  c.rotation.set(Math.sin(i*3.1)*0.8,0,Math.cos(i*2.3)*0.9);
+  root.add(c); cracks.push(c);
+}
+// glass shards at shatter
+const shardMat=mat(0xff4450,0.1,0.15,{transparent:true,opacity:0,emissive:0x660000,emissiveIntensity:0.8});
+const shards=[];
+for(let i=0;i<26;i++){
+  const s=mesh(root,new T.TetrahedronGeometry(0.07+((i*13)%7)*0.012),shardMat,0,1.53,0.55);
+  s.userData={a:i/26*Math.PI*2+((i*29)%10)*0.06, sp:1.1+((i*17)%10)*0.16, up:0.4+((i*23)%10)*0.09, rot:i*1.7};
+  shards.push(s);
+}
+
+// ---- Fire below: wastebasket + stylised flames ----
+const bin=mesh(root,new T.CylinderGeometry(0.85,0.65,1.25,24,1,true),
+  mat(0x4a5560,0.8,0.45,{side:T.DoubleSide}),0,-2.95,0.55);
+mesh(root,new T.TorusGeometry(0.85,0.05,10,32),chrome,0,-2.33,0.55).rotation.x=Math.PI/2;
+const flameMats=[
+  mat(0xff5a00,0,0.6,{transparent:true,opacity:0.88,emissive:0xff4400,emissiveIntensity:2.2}),
+  mat(0xff9500,0,0.6,{transparent:true,opacity:0.9,emissive:0xff7700,emissiveIntensity:2.4}),
+  mat(0xffd23f,0,0.6,{transparent:true,opacity:0.95,emissive:0xffaa00,emissiveIntensity:2.6}),
+];
+const flames=[];
+for(let i=0;i<9;i++){
+  const f=mesh(root,new T.ConeGeometry(0.34-((i*7)%3)*0.07,1.5,14),flameMats[i%3],
+    Math.cos(i*2.4)*0.38,-1.85,0.55+Math.sin(i*2.4)*0.3);
+  f.castShadow=false; flames.push(f);
+}
+
+// ---- Particles: heat rising, spray umbrella ----
+function makePoints(count,color,size){
+  const geo=new T.BufferGeometry();
+  geo.setAttribute("position",new T.BufferAttribute(new Float32Array(count*3),3));
+  const material=new T.PointsMaterial({color,size,map:dotTex,transparent:true,opacity:0,depthWrite:false,depthTest:false});
+  const pts=new T.Points(geo,material); pts.renderOrder=10; pts.frustumCulled=false; root.add(pts);
+  return {geo,material,count};
+}
+const heat=makePoints(150,0xff9040,0.17);
+const spray=makePoints(650,0x7fd4ff,0.14);
+const jet=makePoints(120,0xbfeaff,0.16);
+
+// ---- Overlay: hook frame 1, chunked captions, labels ----
+const ov=document.getElementById("overlay").getContext("2d");
+const chunks=[
+  [-0.3,2.0,"MOVIES LIED","TO YOU"],
+  [2.0,4.4,"SPRINKLERS DON'T ALL","GO OFF AT ONCE"],
+  [4.4,7.0,"THIS RED GLASS BULB","HOLDS BACK..."],
+  [7.0,9.4,"A PIPE FULL OF","PRESSURIZED WATER"],
+  [9.4,12.4,"INSIDE: SPECIAL LIQUID","+ ONE TINY BUBBLE"],
+  [12.4,15.2,"FIRE HEAT RISES","LIQUID EXPANDS"],
+  [15.2,18.0,"THE BUBBLE GETS","SQUEEZED AWAY"],
+  [18.0,20.6,"BUT HERE'S","THE TWIST"],
+  [20.6,23.4,"NOWHERE LEFT","TO EXPAND"],
+  [23.4,26.2,"PRESSURE","SKYROCKETS"],
+  [26.2,28.6,"AT 155°F...","IT SHATTERS"],
+  [28.6,31.2,"THE PLUG","POPS FREE"],
+  [31.2,34.4,"WATER SLAMS THE","DEFLECTOR"],
+  [34.4,36.8,"A WIDE UMBRELLA","OVER THE FIRE"],
+  [36.8,39.4,"EVERY HEAD","DECIDES ALONE"],
+  [39.4,43.6,"USUALLY JUST ONE OPENS","THE REST STAY DRY"],
+];
+function text(str,x,y,size,color="#fff",align="center",weight=850,alpha=1){
+  if(alpha<=0.01)return;
+  ov.save(); ov.globalAlpha=alpha;
+  ov.font=`${weight} ${size}px system-ui, Arial, sans-serif`;
+  ov.textAlign=align; ov.textBaseline="middle";
+  ov.shadowColor="rgba(0,0,0,.7)"; ov.shadowBlur=10;
+  ov.fillStyle=color; ov.fillText(str,x,y); ov.restore();
+}
+function label(str,x,y,tx,ty,color,alpha){
+  if(alpha<=0.01)return;
+  ov.save(); ov.globalAlpha=alpha;
+  ov.strokeStyle=color; ov.lineWidth=4;
+  ov.beginPath(); ov.moveTo(x,y); ov.lineTo(tx,ty); ov.stroke();
+  ov.fillStyle=color; ov.beginPath(); ov.arc(tx,ty,10,0,Math.PI*2); ov.fill();
+  ov.restore();
+  text(str,x,y-36,44,color,"center",800,alpha);
+}
+function drawOverlay(t){
+  ov.clearRect(0,0,W,H);
+  const g=ov.createRadialGradient(W/2,H/2,420,W/2,H/2,1250);
+  g.addColorStop(0,"rgba(0,0,0,0)"); g.addColorStop(1,"rgba(0,0,0,.5)");
+  ov.fillStyle=g; ov.fillRect(0,0,W,H);
+  text("WHY IT WORKS",W/2,120,40,"rgba(255,255,255,.85)","center",850,0.9);
+  label("Pressurized water",300,430,520,360,"#7fd4ff",env(5.5,6.3,9.6,10.4,t));
+  label("Red glass bulb",790,760,600,820,"#ff8a7a",env(4.2,5,9.6,10.4,t));
+  label("Tiny bubble",800,640,565,700,"#ffffff",env(10.4,11.2,17.4,18.2,t));
+  label("Deflector",800,1010,620,1080,"#ffb066",env(30.6,31.4,36,36.8,t));
+  label("DRY",150,800,150,720,"#3fe08c",env(37,37.8,43.4,44,t));
+  label("DRY",930,800,930,720,"#3fe08c",env(37,37.8,43.4,44,t));
+  // temperature gauge, right side, fills to 155F at shatter
+  const gaugeA=env(12,13,29.5,30.5,t);
+  if(gaugeA>0.01){
+    const temp=Math.round(lerp(72,155,clamp((t-10)/17)));
+    ov.save(); ov.globalAlpha=gaugeA;
+    ov.fillStyle="rgba(255,255,255,.16)"; ov.fillRect(918,520,34,520);
+    const fh=520*clamp((temp-60)/110);
+    ov.fillStyle=temp>=150?"#ff3b30":"#ff9500"; ov.fillRect(918,1040-fh,34,fh);
+    ov.restore();
+    text(temp+"°F",935,470,52,temp>=150?"#ff6b60":"#ffb066","center",900,gaugeA);
+  }
+  for(const [a,b,l1,l2] of chunks){
+    const alpha=env(a,a+0.18,b-0.18,b,t)||(t<b&&a<0?1:0);
+    if(alpha<=0.01) continue;
+    const pop=1+0.06*Math.exp(-Math.max(0,t-a)*7);
+    ov.save(); ov.translate(W/2,1560); ov.scale(pop,pop); ov.translate(-W/2,-1560);
+    let fs=84; ov.font=`900 ${fs}px system-ui, Arial, sans-serif`;
+    while(Math.max(ov.measureText(l1).width,ov.measureText(l2).width)>W-90&&fs>40){fs-=4;ov.font=`900 ${fs}px system-ui, Arial, sans-serif`;}
+    text(l1,W/2,1505,fs,"#ffffff","center",900,alpha);
+    text(l2,W/2,1605,fs,"#ffb066","center",900,alpha);
+    ov.restore();
+  }
+  ov.fillStyle="rgba(255,255,255,.18)"; ov.fillRect(0,H-10,W,10);
+  ov.fillStyle="#ff9500"; ov.fillRect(0,H-10,W*clamp(t/DUR),10);
+}
+
+function seekTo(rawT){
+  const t=clamp(rawT,0,DUR-0.001);
+  const SHATTER=27.0;
+  const shattered=smooth(SHATTER,SHATTER+0.25,t);
+  const spraying=smooth(SHATTER+0.5,SHATTER+1.4,t);
+  // X-ray pipe opens early; bulb glow builds with heat
+  steelPipe.opacity=lerp(0.95,0.28,smooth(3.5,6,t));
+  redGlass.emissiveIntensity=0.7+1.6*smooth(12,SHATTER,t);
+  redLiquid.emissiveIntensity=0.9+1.4*smooth(12,SHATTER,t);
+  // bubble squeezed away 12-19s; liquid swells slightly
+  const bubbleGone=smooth(12.5,19,t);
+  center.bubble.scale.setScalar(Math.max(0.001,1-bubbleGone));
+  center.bubble.scale.y*=1.35;
+  center.liquid.scale.set(1+0.10*bubbleGone,1+0.05*bubbleGone,1+0.10*bubbleGone);
+  // bulb trembles under pressure, cracks, then shatters
+  const tremble=env(21,24,SHATTER,SHATTER+0.1,t);
+  center.bulb.position.x=Math.sin(t*55)*0.012*tremble;
+  center.bulb.visible=shattered<0.5;
+  crackMat.opacity=0.95*env(22.5,25,SHATTER,SHATTER+0.15,t);
+  shardMat.opacity=shattered*(1-smooth(SHATTER+1.6,SHATTER+3,t));
+  for(const s of shards){
+    const dt=Math.max(0,t-SHATTER), u=s.userData;
+    s.position.set(Math.cos(u.a)*u.sp*dt*0.85, 1.53+u.up*dt-1.5*dt*dt, 0.55+Math.sin(u.a)*u.sp*dt*0.85);
+    s.rotation.set(u.rot+dt*7,u.rot*2+dt*9,dt*5);
+    s.visible=shattered>0&&shardMat.opacity>0.02;
+  }
+  // plug pops down/out, water column drains into jet
+  const plugFall=clamp((t-SHATTER-0.15)/1.5);
+  center.plug.position.y=0.34-4.35*plugFall*plugFall;
+  center.plug.position.x=1.5*smooth(SHATTER+0.15,SHATTER+1.2,t);
+  center.plug.rotation.z=1.5*plugFall;
+  center.col.scale.y=1-0.55*spraying;
+  arrowMat.opacity=0.95*env(6,7,12,13,t);
+  arrows.forEach((c,i)=>{c.position.y=3.6-0.22*fract(t*0.9+i/3);});
+  // flames: alive from frame 1, die down under spray
+  const fireAmt=1-0.82*smooth(SHATTER+3.5,SHATTER+9,t);
+  flames.forEach((f,i)=>{
+    const flick=0.85+0.25*Math.sin(t*11+i*2.7)+0.12*Math.sin(t*23+i);
+    f.scale.set(fireAmt,fireAmt*flick,fireAmt);
+    f.rotation.y=t*(1.2+i*0.17);
+    f.visible=fireAmt>0.05;
+  });
+  fireLight.intensity=30*fireAmt*(0.9+0.2*Math.sin(t*13));
+  // heat particles rise to ceiling, spread, fade once spraying
+  heat.material.opacity=0.85*(1-0.75*spraying);
+  {
+    const pos=heat.geo.attributes.position;
+    for(let i=0;i<heat.count;i++){
+      const u=fract(i/heat.count+t*0.16);
+      const ang=i*2.399;
+      const spread=0.25+u*u*2.6;
+      pos.setXYZ(i,
+        Math.cos(ang)*spread*0.55+Math.sin(u*9+i)*0.14,
+        -1.7+u*5.1,
+        0.55+Math.sin(ang)*spread*0.3);
+    }
+    pos.needsUpdate=true;
+  }
+  // jet: plug seat down to deflector
+  jet.material.opacity=0.95*spraying;
+  {
+    const pos=jet.geo.attributes.position;
+    for(let i=0;i<jet.count;i++){
+      const u=fract(i/jet.count+t*1.6);
+      const h1=fract(Math.sin(i*127.1)*43758.5)-0.5, h2=fract(Math.sin(i*311.7)*12543.8)-0.5;
+      pos.setXYZ(i,h1*0.34,2.25-u*1.95,0.55+h2*0.3);
+    }
+    pos.needsUpdate=true;
+  }
+  // spray umbrella: radial ballistic soft droplets from deflector
+  spray.material.opacity=0.92*spraying;
+  {
+    const pos=spray.geo.attributes.position;
+    for(let i=0;i<spray.count;i++){
+      const u=fract(i/spray.count+t*0.85);
+      const ang=i*2.39996, speed=2.1+((i*37)%10)*0.22;
+      const r=speed*u*1.55;
+      pos.setXYZ(i,
+        Math.cos(ang)*r,
+        0.30+0.55*u-3.4*u*u,
+        0.55+Math.sin(ang)*r*0.72);
+    }
+    pos.needsUpdate=true;
+  }
+  // camera: wide hook -> bulb close -> pressure -> spray -> wide payoff (sides dry)
+  const zooms=[[0,12.2,0.1],[4.5,10.2,0.9],[10,8.6,1.15],[19,7.9,1.2],[27,8.4,0.9],[32,10.4,0.2],[37,13.6,0.05],[44,13.6,0.05]];
+  let dist=12.2,ly=0.1;
+  for(let i=0;i<zooms.length-1;i++){
+    const [t0,d0,y0]=zooms[i],[t1,d1,y1]=zooms[i+1];
+    if(t>=t0&&t<=t1){const u=smooth(t0,t1,t);dist=lerp(d0,d1,u);ly=lerp(y0,y1,u);break;}
+  }
+  const sway=0.16*Math.sin(t*0.22);
+  camera.position.set(Math.sin(sway)*dist,1.15+0.3*Math.sin(t*0.18),Math.cos(sway)*dist);
+  camera.lookAt(0,ly,0.2);
+  renderer.render(scene,camera);
+  drawOverlay(t);
+}
+window.seekTo=seekTo; window.render=seekTo; window.DUR=DUR;
+seekTo(0);
+window.READY=true;
+</script>
+</body>
+</html>
