@@ -1,0 +1,6 @@
+node_modules/
+frames/
+preview/
+*.mp4
+*.mp3
+poster.png
