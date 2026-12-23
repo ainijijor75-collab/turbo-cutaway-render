@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How Does a Rice Cooker Know?</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0a0c10}
+  #gl{position:absolute;inset:0}
+  #overlay{position:absolute;inset:0;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="gl"></div>
+<canvas id="overlay" width="1280" height="720"></canvas>
+<script type="module">
+import * as T from "three";
+import { RoomEnvironment } from "/node_modules/three/examples/jsm/environments/RoomEnvironment.js";
+
+const W=1280,H=720,DUR=48;
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const lerp=(a,b,t)=>a+(b-a)*t;
+const smooth=(a,b,t)=>{const x=clamp((t-a)/(b-a));return x*x*(3-2*x)};
+const env=(a,b,c,d,t)=>smooth(a,b,t)*(1-smooth(c,d,t));
+const fract=v=>v-Math.floor(v);
+
+const renderer=new T.WebGLRenderer({antialias:true,alpha:true});
+renderer.setSize(W,H,false); renderer.setPixelRatio(1);
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=T.PCFSoftShadowMap;
+document.getElementById("gl").appendChild(renderer.domElement);
+const scene=new T.Scene();
+scene.fog=new T.Fog(0x0a0c10,18,34);
+const pmrem=new T.PMREMGenerator(renderer);
+scene.environment=pmrem.fromScene(new RoomEnvironment(),0.04).texture;
+scene.environmentIntensity=0.6;
+const camera=new T.PerspectiveCamera(38,W/H,0.1,100);
+scene.add(new T.HemisphereLight(0xfff3e0,0x141a22,1.15));
+const sun=new T.DirectionalLight(0xfff0dd,2.5);
+sun.position.set(-6,9,7); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); scene.add(sun);
+const rim=new T.DirectionalLight(0xa8ccff,1.3); rim.position.set(7,4,-6); scene.add(rim);
+const heatLight=new T.PointLight(0xff6a1a,0,9); heatLight.position.set(0,-0.6,1.6); scene.add(heatLight);
+
+function dotTexture(){
+  const c=document.createElement("canvas"); c.width=c.height=64;
+  const g=c.getContext("2d");
+  const grad=g.createRadialGradient(32,32,0,32,32,32);
+  grad.addColorStop(0,"rgba(255,255,255,1)"); grad.addColorStop(0.35,"rgba(255,255,255,0.85)");
+  grad.addColorStop(0.7,"rgba(255,255,255,0.28)"); grad.addColorStop(1,"rgba(255,255,255,0)");
+  g.fillStyle=grad; g.fillRect(0,0,64,64);
+  return new T.CanvasTexture(c);
+}
+const dotTex=dotTexture();
+function mat(color,metalness=0.5,roughness=0.45,extra={}){
+  return new T.MeshStandardMaterial({color,metalness,roughness,...extra});
+}
+const bodyMat=mat(0xf2ede4,0.15,0.35,{transparent:true});       // warm white enamel
+const bodyAccent=mat(0xc8402e,0.3,0.4,{transparent:true});      // red accent band
+const potMat=mat(0x3a3f46,0.85,0.35,{transparent:true,side:T.DoubleSide});
+const steel=mat(0xaeb9c2,0.9,0.3);
+const darkPlastic=mat(0x23262b,0.2,0.7);
+const copper=mat(0xb87333,0.9,0.32);
+const plateMat=mat(0x8a8f96,0.85,0.4,{emissive:0xff4400,emissiveIntensity:0});
+const magnetMat=mat(0x5a6a8a,0.85,0.3,{emissive:0x2a5aff,emissiveIntensity:0.35});
+const ghostMats=[bodyMat,bodyAccent,potMat];
+
+const root=new T.Group(); scene.add(root);
+const cooker=new T.Group(); cooker.position.y=-0.35; root.add(cooker);
+function mesh(parent,geo,material,x=0,y=0,z=0){
+  const m=new T.Mesh(geo,material);
+  m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true;
+  parent.add(m); return m;
+}
+function box(parent,material,w,h,d,x,y,z){return mesh(parent,new T.BoxGeometry(w,h,d),material,x,y,z);}
+function tube(parent,material,points,r){
+  const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+  return mesh(parent,new T.TubeGeometry(curve,72,r,12),material);
+}
+const ground=mesh(root,new T.PlaneGeometry(70,70),mat(0x10131a,0.1,0.95),0,-2.15,-0.5);
+ground.rotation.x=-Math.PI/2; ground.castShadow=false;
+// wooden board under cooker
+const board=box(root,mat(0x8a6742,0.05,0.8),5.6,0.18,4.4,0,-2.05,0.2);
+
+// ---- Body: rounded jar shape like a real electric rice cooker ----
+const profile=[[0.01,-1.55],[1.55,-1.55],[1.95,-1.35],[2.12,-0.7],[2.15,0.15],[2.05,0.85],[1.88,1.25],[1.7,1.38]]
+  .map(p=>new T.Vector2(p[0],p[1]));
+mesh(cooker,new T.LatheGeometry(profile,64),bodyMat);
+const band=mesh(cooker,new T.CylinderGeometry(2.16,2.14,0.34,64,1,true),bodyAccent,0,-0.55,0);
+mesh(cooker,new T.TorusGeometry(1.78,0.09,12,64),bodyAccent,0,1.36,0).rotation.x=Math.PI/2;
+// side handles
+for(const sx of [-1,1]){
+  const h=mesh(cooker,new T.TorusGeometry(0.42,0.09,12,32,Math.PI),darkPlastic,sx*2.12,0.55,0);
+  h.rotation.z=sx>0?-Math.PI/2:Math.PI/2;
+}
+// front switch lever + COOK/WARM lamps
+const switchBase=box(cooker,darkPlastic,0.85,1.05,0.22,0,-0.62,2.08);
+const lever=new T.Group(); lever.position.set(0,-0.45,2.22); cooker.add(lever);
+box(lever,bodyAccent,0.55,0.34,0.3,0,0,0.1);
+const cookLamp=mesh(cooker,new T.SphereGeometry(0.09,16,12),
+  new T.MeshBasicMaterial({color:0xff3b30}),-0.24,-1.12,2.2);
+const warmLamp=mesh(cooker,new T.SphereGeometry(0.09,16,12),
+  new T.MeshBasicMaterial({color:0x3a3f46}),0.24,-1.12,2.2);
+
+// Lid on rear hinge, opens during reveal
+const lidHinge=new T.Group(); lidHinge.position.set(0,1.42,-1.72); cooker.add(lidHinge);
+const lidProfile=[[0.01,0.62],[0.9,0.58],[1.55,0.42],[1.85,0.16],[1.92,0.0]].map(p=>new T.Vector2(p[0],p[1]));
+const lid=mesh(lidHinge,new T.LatheGeometry(lidProfile,64),bodyMat,0,0,1.72);
+mesh(lidHinge,new T.SphereGeometry(0.2,20,14),darkPlastic,0,0.66,1.72);       // knob
+mesh(lidHinge,new T.CylinderGeometry(0.16,0.2,0.22,20),steel,0.95,0.52,2.35); // steam vent
+mesh(lidHinge,new T.CylinderGeometry(1.72,1.72,0.06,64),steel,0,-0.03,1.72);  // inner lid plate
+
+// Inner pot + rice + water
+const potProfile=[[0.01,-1.02],[1.35,-1.02],[1.62,-0.85],[1.72,-0.2],[1.72,0.95],[1.8,1.08]]
+  .map(p=>new T.Vector2(p[0],p[1]));
+mesh(cooker,new T.LatheGeometry(potProfile,64),potMat);
+const riceMat=mat(0xf7f2e2,0.02,0.85);
+const rice=mesh(cooker,new T.CylinderGeometry(1.58,1.5,0.5,48),riceMat,0,0.42,0);
+for(let i=0;i<90;i++){
+  const a=Math.random()*Math.PI*2, r=Math.sqrt(Math.random())*1.42;
+  const grain=mesh(cooker,new T.SphereGeometry(0.055,8,6),riceMat,Math.cos(a)*r,0.68+Math.random()*0.05,Math.sin(a)*r);
+  grain.scale.set(1.9,0.7,0.8); grain.rotation.y=Math.random()*Math.PI;
+}
+const waterMat=mat(0x9fd4e8,0.1,0.15,{transparent:true,opacity:0.55});
+const water=mesh(cooker,new T.CylinderGeometry(1.56,1.52,0.16,48),waterMat,0,0.72,0);
+
+// ---- The mechanism: heating plate, magnet thermostat, spring, contacts ----
+const plate=mesh(cooker,new T.CylinderGeometry(1.62,1.62,0.14,64),plateMat,0,-1.12,0);
+const coilPts=[];
+for(let i=0;i<=140;i++){
+  const u=i/140, a=u*Math.PI*12, r=0.35+u*1.1;
+  coilPts.push([Math.cos(a)*r,-1.22,Math.sin(a)*r]);
+}
+tube(cooker,copper,coilPts,0.045);
+// center thermostat post + magnet disc that touches pot bottom
+mesh(cooker,new T.CylinderGeometry(0.17,0.2,0.5,24),steel,0,-1.32,0);
+const magnet=mesh(cooker,new T.CylinderGeometry(0.3,0.3,0.13,32),magnetMat,0,-1.0,0);
+// spring under magnet assembly
+const springPts=[];
+for(let i=0;i<=90;i++){
+  const u=i/90, a=u*Math.PI*12;
+  springPts.push([Math.cos(a)*0.24,lerp(-1.78,-1.42,u),Math.sin(a)*0.24]);
+}
+const spring=tube(cooker,steel,springPts,0.032);
+// linkage rod magnet -> front lever, and contact points
+const linkage=box(cooker,steel,0.09,0.09,1.9,0,-1.5,1.0);
+const contactA=box(cooker,copper,0.3,0.08,0.3,0.55,-1.45,1.55);
+const contactB=box(cooker,copper,0.3,0.08,0.3,0.55,-1.28,1.55);
+// bimetal strip for warm mode (two bonded metals, bends with heat)
+const bimetal=new T.Group(); bimetal.position.set(-0.85,-1.5,1.2); cooker.add(bimetal);
+box(bimetal,mat(0xc9a86a,0.9,0.3),0.75,0.045,0.22,0.32,0.03,0);
+box(bimetal,steel,0.75,0.045,0.22,0.32,-0.03,0);
+// power cord
+tube(cooker,darkPlastic,[[0,-1.35,-2.05],[0.4,-1.8,-2.9],[1.5,-1.95,-3.5],[2.8,-1.9,-3.2]],0.07);
+
+// ---- Particles: steam + bubbles ----
+function particles(count,size,color){
+  const geo=new T.BufferGeometry();
+  geo.setAttribute("position",new T.BufferAttribute(new Float32Array(count*3),3));
+  const material=new T.PointsMaterial({color,size,map:dotTex,transparent:true,opacity:0,depthWrite:false,depthTest:false});
+  const pts=new T.Points(geo,material); pts.renderOrder=10; cooker.add(pts);
+  return {geo,material,count};
+}
+const steam=particles(130,0.34,0xdff2ff);
+const bubbles=particles(110,0.11,0xbfeaff);
+const fieldLines=particles(90,0.09,0x6ab8ff);
+function updateSteam(t,opacity){
+  steam.material.opacity=opacity*0.5;
+  if(opacity<=0.01)return;
+  const pos=steam.geo.attributes.position;
+  for(let i=0;i<steam.count;i++){
+    const u=fract(i/steam.count+t*0.14);
+    const a=i*2.39996, r=0.25+u*1.1;
+    pos.setXYZ(i,Math.cos(a)*r+Math.sin(u*9+i)*0.16,0.95+u*2.5,Math.sin(a)*r);
+  }
+  pos.needsUpdate=true;
+}
+function updateBubbles(t,opacity){
+  bubbles.material.opacity=opacity;
+  if(opacity<=0.01)return;
+  const pos=bubbles.geo.attributes.position;
+  for(let i=0;i<bubbles.count;i++){
+    const u=fract(i/bubbles.count+t*0.35);
+    const a=i*2.39996, r=Math.sqrt(fract(i*0.37))*1.4;
+    pos.setXYZ(i,Math.cos(a)*r,lerp(-0.55,0.78,u),Math.sin(a)*r);
+  }
+  pos.needsUpdate=true;
+}
+function updateField(t,opacity){
+  fieldLines.material.opacity=opacity;
+  if(opacity<=0.01)return;
+  const pos=fieldLines.geo.attributes.position;
+  for(let i=0;i<fieldLines.count;i++){
+    const u=fract(i/fieldLines.count+t*0.3);
+    const a=(i%15)/15*Math.PI*2;
+    const r=0.34+Math.sin(u*Math.PI)*0.3;
+    pos.setXYZ(i,Math.cos(a)*r,lerp(-1.35,-0.82,u),Math.sin(a)*r);
+  }
+  pos.needsUpdate=true;
+}
+
+// ---- Overlay ----
+const ov=document.getElementById("overlay").getContext("2d");
+const captions=[
+  [0.2,3.9,"How does a rice cooker know the rice is done?"],
+  [4.1,7.9,"No chip. No timer. Just physics."],
+  [8.1,13.9,"While water remains, the pot can't pass 100°C. It just boils."],
+  [14.1,20.9,"A magnet holds the cook switch down against a spring."],
+  [21.1,27.9,"Water gone, temperature shoots past 100°C..."],
+  [28.1,33.9,"At ~103°C the magnet hits its Curie point. Click — warm mode."],
+  [34.1,39.9,"No sensor. No software. A magnet that gives up on cue."],
+];
+function text(str,x,y,size,color="#fff",align="left",weight=700,alpha=1){
+  if(alpha<=0.01)return;
+  ov.save(); ov.globalAlpha=alpha;
+  ov.font=`${weight} ${size}px system-ui, Arial, sans-serif`;
+  ov.textAlign=align; ov.textBaseline="middle";
+  ov.shadowColor="rgba(0,0,0,.65)"; ov.shadowBlur=8;
+  ov.fillStyle=color; ov.fillText(str,x,y); ov.restore();
+}
+function label(str,x,y,tx,ty,color,alpha,align="left"){
+  if(alpha<=0.01)return;
+  ov.save(); ov.globalAlpha=alpha;
+  ov.strokeStyle=color; ov.lineWidth=2.5;
+  ov.beginPath(); ov.moveTo(x,y); ov.lineTo(tx,ty); ov.stroke();
+  ov.fillStyle=color; ov.beginPath(); ov.arc(tx,ty,6,0,Math.PI*2); ov.fill();
+  ov.restore();
+  text(str,x,y-22,27,color,align,750,alpha);
+}
+function tempAt(t){
+  // 25 -> 100 by t=10, flat while water remains, jump to 103 at 27-29, settle 70 warm
+  if(t<10) return lerp(25,100,smooth(4,10,t));
+  if(t<25) return 100;
+  if(t<29) return lerp(100,104,smooth(25,28.5,t));
+  return lerp(104,70,smooth(29.5,35,t));
+}
+function drawOverlay(t){
+  ov.clearRect(0,0,W,H);
+  const g=ov.createRadialGradient(W/2,H/2,320,W/2,H/2,860);
+  g.addColorStop(0,"rgba(0,0,0,0)"); g.addColorStop(1,"rgba(0,0,0,.55)");
+  ov.fillStyle=g; ov.fillRect(0,0,W,H);
+  const titleA=env(0,0.5,3.6,4.3,t);
+  text("HOW DOES IT KNOW?",54,84,58,"#ffffff","left",900,titleA);
+  text("the rice cooker secret",58,138,30,"#ffb066","left",650,titleA);
+
+  label("Rice + water",300,240,520,300,"#f7f2e2",env(4.5,5.3,7.8,8.6,t));
+  label("Heating plate",285,520,520,540,"#ff8a30",env(7.8,8.6,13.6,14.4,t));
+  label("Magnet thermostat",260,430,610,520,"#6ab8ff",env(13.8,14.6,27.6,28.4,t));
+  label("Spring",900,520,700,565,"#c8d6e2",env(13.8,14.6,20.6,21.4,t),"center");
+  label("Curie point ~103°C",880,300,660,470,"#ffd23f",env(24.8,25.6,33.6,34.4,t),"center");
+  label("Bimetal strip (warm)",905,470,760,545,"#3fe08c",env(30.8,31.6,36.6,37.4,t),"center");
+
+  // temperature graph panel
+  const panelA=env(7.6,8.4,38.8,39.6,t);
+  if(panelA>0.01){
+    ov.save(); ov.globalAlpha=panelA*0.94;
+    ov.fillStyle="rgba(8,12,18,.85)";
+    ov.beginPath(); ov.roundRect(48,452,380,150,14); ov.fill();
+    ov.strokeStyle="rgba(255,176,102,.55)"; ov.lineWidth=2; ov.stroke();
+    // graph
+    const gx=78,gy=492,gw=320,gh=78;
+    ov.strokeStyle="rgba(255,255,255,.25)"; ov.lineWidth=1;
+    ov.beginPath(); ov.moveTo(gx,gy+gh); ov.lineTo(gx+gw,gy+gh); ov.stroke();
+    const y100=gy+gh-(100-20)/95*gh;
+    ov.setLineDash([5,5]); ov.strokeStyle="rgba(106,184,255,.7)";
+    ov.beginPath(); ov.moveTo(gx,y100); ov.lineTo(gx+gw,y100); ov.stroke(); ov.setLineDash([]);
+    ov.strokeStyle="#ffb066"; ov.lineWidth=3; ov.beginPath();
+    for(let s=0;s<=60;s++){
+      const tt=4+(t-4)*s/60;
+      const x=gx+gw*clamp((tt-4)/34), y=gy+gh-(tempAt(tt)-20)/95*gh;
+      if(s===0)ov.moveTo(x,y); else ov.lineTo(x,y);
+    }
+    ov.stroke();
+    ov.restore();
+    text("POT TEMPERATURE",72,476,20,"#ffb066","left",800,panelA);
+    text(Math.round(tempAt(t))+"°C",398,476,26,"#ffffff","right",850,panelA);
+    text("100°C boiling ceiling",gx+8,y100-13,16,"#6ab8ff","left",650,panelA);
+  }
+  for(const [a,b,str] of captions){
+    const alpha=env(a,a+0.35,b-0.35,b,t);
+    if(alpha<=0.01) continue;
+    ov.save(); ov.globalAlpha=alpha;
+    let fs=30; ov.font=`650 ${fs}px system-ui, Arial, sans-serif`;
+    while(ov.measureText(str).width>W-220 && fs>20){fs-=2; ov.font=`650 ${fs}px system-ui, Arial, sans-serif`;}
+    const w=Math.min(W-140,ov.measureText(str).width+56);
+    ov.fillStyle="rgba(8,10,14,.8)";
+    ov.beginPath(); ov.roundRect((W-w)/2,H-78,w,54,16); ov.fill();
+    ov.restore();
+    text(str,W/2,H-50,fs,"#ffffff","center",650,alpha);
+  }
+  ov.fillStyle="rgba(255,255,255,.18)"; ov.fillRect(0,H-6,W,6);
+  ov.fillStyle="#ffb066"; ov.fillRect(0,H-6,W*(t/40),6);
+}
+
+function seekTo(rawT){
+  const t=clamp(rawT,0,DUR-0.001)*40/48;
+  const xray=smooth(4.8,7.6,t);
+  for(const m of ghostMats) m.opacity=lerp(1,0.14,xray);
+  lidHinge.rotation.x=-1.9*smooth(3.6,5.6,t);
+  cooker.rotation.y=lerp(-0.45,-0.18,smooth(0,8,t))+0.05*Math.sin(t*0.22)*smooth(8,12,t);
+  const waterLeft=1-smooth(19,26,t);
+  water.scale.y=Math.max(0.02,waterLeft);
+  water.position.y=0.64+0.08*waterLeft;
+  waterMat.opacity=0.55*waterLeft;
+  const boiling=env(8,10,25,27,t);
+  updateBubbles(t,0.95*boiling);
+  updateSteam(t,env(5,7,29,32,t));
+  plateMat.emissiveIntensity=0.85*env(7.6,9.5,28.5,30,t)+0.25*env(30,32,39.5,40,t);
+  heatLight.intensity=16*env(7.6,9.5,28.5,30,t);
+  // magnet holds until Curie point, then releases with a snap
+  const released=smooth(28.2,28.55,t);
+  magnet.position.y=lerp(-1.0,-1.3,released);
+  magnetMat.emissiveIntensity=lerp(0.5,0.02,released)*env(13.6,15,39.5,40,t);
+  updateField(t,0.9*env(13.6,15,28,28.6,t));
+  spring.scale.y=lerp(1,1.45,released);
+  lever.rotation.x=lerp(0.28,-0.28,released);
+  lever.position.y=lerp(-0.58,-0.32,released);
+  linkage.rotation.x=lerp(0.05,-0.09,released);
+  contactB.position.y=lerp(-1.28,-1.38,released);
+  bimetal.rotation.z=0.22*env(30.6,33,39.5,40,t)*Math.sin(t*1.4)*0.4+0.16*env(30.6,33,39.5,40,t);
+  cookLamp.material.color.set(released<0.5?0xff3b30:0x3a3f46);
+  warmLamp.material.color.set(released<0.5?0x3a3f46:0x35d07f);
+
+  const zooms=[
+    [0,10.8,0,0.1],[7,9.8,0,0],[10,8.8,0,-0.35],[15,7.6,0,-0.75],
+    [22,7.8,0,-0.6],[29,8.6,0,-0.35],[34,9.6,0,-0.1],[40,10.4,0,0.1],
+  ];
+  let dist=10.8,lx=0,ly=0.1;
+  for(let i=0;i<zooms.length-1;i++){
+    const [t0,d0,x0,y0]=zooms[i],[t1,d1,x1,y1]=zooms[i+1];
+    if(t>=t0&&t<=t1){const u=smooth(t0,t1,t);dist=lerp(d0,d1,u);lx=lerp(x0,x1,u);ly=lerp(y0,y1,u);break;}
+  }
+  const orbit=lerp(-0.1,0.16,smooth(6,40,t));
+  camera.position.set(lx+Math.sin(orbit)*dist,1.9+0.3*Math.sin(t*0.18),Math.cos(orbit)*dist);
+  camera.lookAt(lx,ly,0);
+  renderer.render(scene,camera);
+  drawOverlay(t);
+}
+window.seekTo=seekTo; window.render=seekTo; window.DUR=DUR;
+seekTo(0);
+window.READY=true;
+</script>
+</body>
+</html>
