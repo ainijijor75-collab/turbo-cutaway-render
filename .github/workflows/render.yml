@@ -1,9 +1,14 @@
-name: Render turbo cutaway video
+name: Render explainer video
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      scene:
+        description: "Scene folder under scenes/ to render"
+        required: true
+        default: "turbo"
 
 permissions:
   contents: write
@@ -23,13 +28,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Render 2-second chunk
+      - name: Render chunk
         env:
           CHROME_PATH: /usr/bin/google-chrome
+          INPUT_SCENE: ${{ inputs.scene }}
         run: |
-          START=$(( ${{ matrix.chunk }} * 48 ))
-          END=$(( START + 48 ))
-          node render/render-chunk.mjs --start $START --end $END --fps 24 --out frames
+          SCENE="${INPUT_SCENE:-$(cat .render-scene)}"
+          echo "Rendering scene: $SCENE (chunk ${{ matrix.chunk }}/12)"
+          node render/render-chunk.mjs --scene "$SCENE" --chunk ${{ matrix.chunk }} --chunks 12 --out frames
           ls frames | wc -l
       - uses: actions/upload-artifact@v4
         with:
@@ -48,31 +54,38 @@ jobs:
           pattern: frames-*
           path: frames
           merge-multiple: true
-      - name: Check frames
+      - name: Resolve scene and check frames
+        env:
+          INPUT_SCENE: ${{ inputs.scene }}
         run: |
-          ls frames | wc -l
-          test "$(ls frames | wc -l)" = "576"
-      - name: Indonesian narration (best effort)
+          SCENE="${INPUT_SCENE:-$(cat .render-scene)}"
+          echo "SCENE=$SCENE" >> "$GITHUB_ENV"
+          EXPECTED=$(python3 -c "import json; c=json.load(open('scenes/$SCENE/config.json')); print(round(c['duration']*c['fps']))")
+          echo "scene=$SCENE expected_frames=$EXPECTED actual=$(ls frames | wc -l)"
+          test "$(ls frames | wc -l)" = "$EXPECTED"
+      - name: Narration (best effort)
         continue-on-error: true
         run: |
+          VOICE=$(python3 -c "import json; print(json.load(open('scenes/$SCENE/config.json')).get('voice','id-ID-ArdiNeural'))")
+          RATE=$(python3 -c "import json; print(json.load(open('scenes/$SCENE/config.json')).get('voiceRate','+8%'))")
           pip install --quiet edge-tts
-          edge-tts --voice id-ID-ArdiNeural --rate=+8% --file narration.txt --write-media narration.mp3
-          ffprobe -v error -show_entries format=duration -of csv=p=0 narration.mp3
+          edge-tts --voice "$VOICE" --rate="$RATE" --file "scenes/$SCENE/narration.txt" --write-media narration.mp3
+          ls -lh narration.mp3
       - name: Encode MP4
-        run: bash render/merge.sh
+        run: bash render/merge.sh "$SCENE"
       - uses: actions/upload-artifact@v4
         with:
-          name: turbo-cutaway-video
+          name: ${{ env.SCENE }}-video
           path: |
-            turbo-cutaway.mp4
-            poster.png
+            ${{ env.SCENE }}.mp4
+            ${{ env.SCENE }}-poster.png
           retention-days: 14
       - name: Publish release asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="render-${{ github.run_number }}"
-          gh release create "$TAG" turbo-cutaway.mp4 poster.png \
-            --title "Turbo cutaway render ${{ github.run_number }}" \
-            --notes "24s turbocharger cutaway explainer, rendered in 12 parallel GitHub Actions jobs." \
-            || gh release upload "$TAG" turbo-cutaway.mp4 poster.png --clobber
+          TAG="render-$SCENE-${{ github.run_number }}"
+          gh release create "$TAG" "$SCENE.mp4" "$SCENE-poster.png" \
+            --title "$SCENE render ${{ github.run_number }}" \
+            --notes "Explainer video '$SCENE', rendered in 12 parallel GitHub Actions jobs." \
+            || gh release upload "$TAG" "$SCENE.mp4" "$SCENE-poster.png" --clobber
