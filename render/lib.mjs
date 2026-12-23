@@ -7,7 +7,7 @@ import { chromium } from "playwright-core";
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".css": "text/css", ".png": "image/png" };
 
-export async function openScene(width = 1280, height = 720) {
+export async function openScene(width = 1280, height = 720, scene = "turbo") {
   const server = http.createServer((req, res) => {
     let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
     if (p.endsWith("/")) p += "index.html";
@@ -29,7 +29,7 @@ export async function openScene(width = 1280, height = 720) {
   });
   const page = await browser.newPage({ viewport: { width, height } });
   page.on("pageerror", (e) => console.error("pageerror:", e.message));
-  await page.goto(`http://127.0.0.1:${port}/scene/`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/scenes/${scene}/`, { waitUntil: "load" });
   await page.waitForFunction(() => window.READY === true, null, { timeout: 30000 });
   return { browser, page, server };
 }

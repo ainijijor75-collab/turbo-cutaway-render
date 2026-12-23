@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
-# Encode frames/frame-%05d.png (+ optional narration.mp3) into turbo-cutaway.mp4
+# Encode frames/frame-%05d.png (+ optional narration.mp3) into <scene>.mp4
+# Usage: bash render/merge.sh [scene]   (default: turbo)
 set -u
 cd "$(dirname "$0")/.."
+SCENE="${1:-turbo}"
+CFG="scenes/${SCENE}/config.json"
+
+read_cfg() {
+  python3 -c "import json,sys; c=json.load(open('$CFG')); print(c.get('$1', '$2'))" 2>/dev/null || echo "$2"
+}
+DURATION=$(read_cfg duration 24)
+FPS=$(read_cfg fps 24)
+OUT="${SCENE}.mp4"
+POSTER="${SCENE}-poster.png"
+echo "scene=${SCENE} duration=${DURATION}s fps=${FPS} out=${OUT}"
 
 if ! command -v ffmpeg >/dev/null 2>&1; then
   echo "ffmpeg not found, installing..."
@@ -18,15 +30,15 @@ if [ -f narration.mp3 ]; then
 fi
 
 encode_with_audio() {
-  ffmpeg -y -start_number 0 -framerate 24 -i frames/frame-%05d.png -i narration.mp3 \
+  ffmpeg -y -start_number 0 -framerate "$FPS" -i frames/frame-%05d.png -i narration.mp3 \
     -filter_complex "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,apad[a]" \
-    -map 0:v -map "[a]" -t 24 -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium \
-    -c:a aac -b:a 160k -movflags +faststart turbo-cutaway.mp4
+    -map 0:v -map "[a]" -t "$DURATION" -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium \
+    -c:a aac -b:a 160k -movflags +faststart "$OUT"
 }
 encode_silent() {
-  ffmpeg -y -start_number 0 -framerate 24 -i frames/frame-%05d.png \
-    -t 24 -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium \
-    -movflags +faststart turbo-cutaway.mp4
+  ffmpeg -y -start_number 0 -framerate "$FPS" -i frames/frame-%05d.png \
+    -t "$DURATION" -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium \
+    -movflags +faststart "$OUT"
 }
 
 if [ -f narration.mp3 ]; then
@@ -35,7 +47,8 @@ else
   encode_silent
 fi
 
-ffmpeg -y -ss 11 -i turbo-cutaway.mp4 -frames:v 1 poster.png
+POSTER_AT=$(python3 -c "print(max(0, $DURATION / 2 - 1))")
+ffmpeg -y -ss "$POSTER_AT" -i "$OUT" -frames:v 1 "$POSTER"
 ffprobe -v error -show_entries stream=width,height,codec_name \
-  -show_entries format=duration,size -of default=noprint_wrappers=1 turbo-cutaway.mp4
-ls -lh turbo-cutaway.mp4 poster.png
+  -show_entries format=duration,size -of default=noprint_wrappers=1 "$OUT"
+ls -lh "$OUT" "$POSTER"
