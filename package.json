@@ -1,0 +1,15 @@
+{
+  "dependencies": {
+    "playwright-core": "1.65.2",
+    "three": "0.170.0"
+  },
+  "description": "Turbocharger cutaway explainer video, rendered in parallel on GitHub Actions",
+  "name": "turbo-cutaway-render",
+  "private": true,
+  "scripts": {
+    "preview": "node render/preview.mjs",
+    "render-chunk": "node render/render-chunk.mjs"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}
