@@ -1,0 +1,91 @@
+name: Render turbo cutaway video
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    name: Render frames ${{ matrix.chunk }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Render 2-second chunk
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          START=$(( ${{ matrix.chunk }} * 48 ))
+          END=$(( START + 48 ))
+          node render/render-chunk.mjs --start $START --end $END --fps 24 --out frames
+          ls frames | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.chunk }}
+          path: frames/
+          retention-days: 1
+
+  merge:
+    name: Merge, narrate, publish
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          path: frames
+          merge-multiple: true
+      - name: Check frames
+        run: |
+          ls frames | wc -l
+          test "$(ls frames | wc -l)" = "576"
+      - name: Indonesian narration (best effort)
+        continue-on-error: true
+        run: |
+          pip install --quiet edge-tts
+          edge-tts --voice id-ID-ArdiNeural --rate=+8% --file narration.txt --write-media narration.mp3
+          ffprobe -v error -show_entries format=duration -of csv=p=0 narration.mp3
+      - name: Encode MP4
+        run: |
+          if [ -f narration.mp3 ]; then
+            ffmpeg -y -framerate 24 -i frames/frame-%05d.png -i narration.mp3 \
+              -filter_complex "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,apad[a]" \
+              -map 0:v -map "[a]" -t 24 -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium \
+              -c:a aac -b:a 160k -movflags +faststart turbo-cutaway.mp4
+          else
+            ffmpeg -y -framerate 24 -i frames/frame-%05d.png \
+              -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium \
+              -movflags +faststart turbo-cutaway.mp4
+          fi
+          ffmpeg -y -ss 11 -i turbo-cutaway.mp4 -frames:v 1 poster.png
+          ffprobe -v error -show_entries stream=width,height,codec_name -show_entries format=duration,size -of default=noprint_wrappers=1 turbo-cutaway.mp4
+          ls -lh turbo-cutaway.mp4 poster.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turbo-cutaway-video
+          path: |
+            turbo-cutaway.mp4
+            poster.png
+          retention-days: 14
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="render-${{ github.run_number }}"
+          gh release create "$TAG" turbo-cutaway.mp4 poster.png \
+            --title "Turbo cutaway render ${{ github.run_number }}" \
+            --notes "24s turbocharger cutaway explainer, rendered in 12 parallel GitHub Actions jobs." \
+            || gh release upload "$TAG" turbo-cutaway.mp4 poster.png --clobber
