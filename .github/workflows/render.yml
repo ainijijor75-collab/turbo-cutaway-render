@@ -59,20 +59,7 @@ jobs:
           edge-tts --voice id-ID-ArdiNeural --rate=+8% --file narration.txt --write-media narration.mp3
           ffprobe -v error -show_entries format=duration -of csv=p=0 narration.mp3
       - name: Encode MP4
-        run: |
-          if [ -f narration.mp3 ]; then
-            ffmpeg -y -framerate 24 -i frames/frame-%05d.png -i narration.mp3 \
-              -filter_complex "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,apad[a]" \
-              -map 0:v -map "[a]" -t 24 -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium \
-              -c:a aac -b:a 160k -movflags +faststart turbo-cutaway.mp4
-          else
-            ffmpeg -y -framerate 24 -i frames/frame-%05d.png \
-              -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium \
-              -movflags +faststart turbo-cutaway.mp4
-          fi
-          ffmpeg -y -ss 11 -i turbo-cutaway.mp4 -frames:v 1 poster.png
-          ffprobe -v error -show_entries stream=width,height,codec_name -show_entries format=duration,size -of default=noprint_wrappers=1 turbo-cutaway.mp4
-          ls -lh turbo-cutaway.mp4 poster.png
+        run: bash render/merge.sh
       - uses: actions/upload-artifact@v4
         with:
           name: turbo-cutaway-video
