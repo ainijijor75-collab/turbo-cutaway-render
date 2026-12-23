@@ -17,7 +17,7 @@
 import * as T from "three";
 import { RoomEnvironment } from "/node_modules/three/examples/jsm/environments/RoomEnvironment.js";
 
-const W=1280,H=720,DUR=24;
+const W=1280,H=720,DUR=40;
 const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
 const lerp=(a,b,t)=>a+(b-a)*t;
 const smooth=(a,b,t)=>{const x=clamp((t-a)/(b-a));return x*x*(3-2*x)};
@@ -64,6 +64,19 @@ function castTexture(){
   return t;
 }
 const castBump=castTexture();
+// Soft round sprite so flow particles are glowing dots, not squares
+function dotTexture(){
+  const c=document.createElement("canvas"); c.width=c.height=64;
+  const g=c.getContext("2d");
+  const grad=g.createRadialGradient(32,32,0,32,32,32);
+  grad.addColorStop(0,"rgba(255,255,255,1)");
+  grad.addColorStop(0.35,"rgba(255,255,255,0.85)");
+  grad.addColorStop(0.7,"rgba(255,255,255,0.28)");
+  grad.addColorStop(1,"rgba(255,255,255,0)");
+  g.fillStyle=grad; g.fillRect(0,0,64,64);
+  return new T.CanvasTexture(c);
+}
+const dotTex=dotTexture();
 function mat(color,metalness=0.65,roughness=0.34,extra={}){
   const m=new T.MeshStandardMaterial({color,metalness,roughness,...extra});
   return m;
@@ -83,9 +96,9 @@ const centerMat=cutMat(0x6d7a86,0.8,0.36);
 const pipeHot=mat(0x5f4234,0.7,0.55,{emissive:0xff3300,emissiveIntensity:0.05});
 const pipeCool=mat(0x9fb2c0,0.85,0.35);
 const pipeBoost=mat(0x2e6b52,0.6,0.42,{emissive:0x0a5c3a,emissiveIntensity:0});
-const engineMat=mat(0x39434e,0.65,0.45,{emissive:0x123a5c,emissiveIntensity:0});
+const engineMat=mat(0x39434e,0.65,0.45,{emissive:0x123a5c,emissiveIntensity:0,transparent:true,opacity:0.45});
 const rubber=mat(0x15181c,0.1,0.85);
-for(const m of [pipeHot,pipeCool,pipeBoost,rubber]){m.transparent=true;}
+for(const m of [pipeHot,pipeCool,pipeBoost,rubber,...cutMats]){m.transparent=true;}
 
 const root=new T.Group(); scene.add(root);
 const turbo=new T.Group(); turbo.position.set(-0.45,0.1,0); turbo.scale.setScalar(1.12); root.add(turbo);
@@ -283,7 +296,7 @@ const compressorVolute=housing(CX,housingCool,1.2,-1);
 }
 
 // Wastegate actuator can on a bracket, rod to the turbine-side arm
-const wastegate=new T.Group(); wastegate.position.set(-0.35,0.72,1.18); turbo.add(wastegate);
+const wastegate=new T.Group(); wastegate.position.set(-0.55,1.18,0.5); wastegate.scale.setScalar(0.82); turbo.add(wastegate);
 const canMat=mat(0xaebac2,0.85,0.4,{bumpMap:castBump,bumpScale:0.25});
   const can=mesh(wastegate,new T.CylinderGeometry(0.46,0.46,0.3,40),canMat);
   can.rotation.x=Math.PI/2;
@@ -291,7 +304,7 @@ const canMat=mat(0xaebac2,0.85,0.4,{bumpMap:castBump,bumpScale:0.25});
   const canFace=mesh(wastegate,new T.CylinderGeometry(0.34,0.4,0.06,36),canMat,0,0,0.16);
   canFace.rotation.x=Math.PI/2;
   tube(wastegate,steel,[[0,-0.05,0.2],[0,-0.3,0.28],[0.02,-0.48,0.3]],0.045);
-  const bracket=mesh(turbo,new T.BoxGeometry(0.08,1.5,0.85),mat(0x6a6f5e,0.7,0.5),-0.35,0.3,0.8);
+  const bracket=mesh(turbo,new T.BoxGeometry(0.08,1.5,0.85),mat(0x6a6f5e,0.7,0.5),-0.55,0.55,0.35);
   bracket.rotation.z=0.35;
 
 tube(turbo,darkSteel,[[-0.15,0.85,0.55],[-0.1,0.6,0.4],[0.05,0.45,0.25]],0.05); // bracket
@@ -325,13 +338,226 @@ for(let i=0;i<4;i++){
 }
 tube(root,pipeBoost,[[3.35,-1.2,0],[3.5,-0.75,-0.3]],0.2);
 
+
+// ---- Detailed internals: bearings, oil, spiral flows, arrows ----
+// Ball bearings around the shaft inside the center housing
+const bearingBalls=[];
+for(const bx of [-0.32,0.32]){
+  const race=mesh(turbo,new T.TorusGeometry(0.3,0.05,10,36),darkSteel,bx,0,0);
+  race.rotation.y=Math.PI/2;
+  for(let i=0;i<9;i++){
+    const ball=mesh(turbo,new T.SphereGeometry(0.075,16,12),steel,bx,0,0);
+    bearingBalls.push({ball,bx,phase:(i/9)*Math.PI*2});
+  }
+}
+// Wastegate flapper inside the turbine outlet + bypass passage
+const flapper=new T.Group(); flapper.position.set(TX-0.55,0.42,0.18); turbo.add(flapper);
+const flapperDisc=mesh(flapper,new T.CylinderGeometry(0.3,0.3,0.05,28),darkSteel,0,-0.3,0);
+flapperDisc.rotation.z=Math.PI/2;
+tube(turbo,pipeHot,[[TX-0.2,-0.85,0.18],[TX-0.75,-0.55,0.18],[TX-0.85,0.1,0.18]],0.16);
+
+// Spiral flow inside a volute (particles are children of the turbo group)
+function spiralFlow(x,phase,flip,color,count=170,size=0.115){
+  const geo=new T.BufferGeometry();
+  geo.setAttribute("position",new T.BufferAttribute(new Float32Array(count*3),3));
+  geo.setAttribute("color",new T.BufferAttribute(new Float32Array(count*3),3));
+  const material=new T.PointsMaterial({size,map:dotTex,transparent:true,opacity:0,depthWrite:false,depthTest:false,vertexColors:true});
+  const pts=new T.Points(geo,material); pts.renderOrder=10; turbo.add(pts);
+  return {x,phase,flip,geo,material,count,baseColor:new T.Color(color)};
+}
+const turbineSpiral=spiralFlow(TX,Math.PI*0.5,1,0xff8a30);
+const compressorSpiral=spiralFlow(CX,1.2,-1,0x4fd2ff);
+function updateSpiral(sys,t,speed,opacity,inward){
+  sys.material.opacity=opacity;
+  if(opacity<=0.01) return;
+  const pos=sys.geo.attributes.position;
+  for(let i=0;i<sys.count;i++){
+    let u=fract(i/sys.count+t*speed);
+    if(inward) u=1-u; // turbine: gas spirals inward to the wheel
+    const a=sys.phase+sys.flip*u*0.94*Math.PI*2;
+    const R=0.7+0.4*u, r=(0.23+0.17*u)*0.55;
+    const wob=Math.sin(i*12.9898)*r, wob2=Math.cos(i*78.233)*r;
+    pos.setXYZ(i,sys.x+wob2,Math.cos(a)*R+wob*0.4,Math.sin(a)*R+wob*0.4);
+    const c=sys.baseColor.clone();
+    if(inward) c.lerp(new T.Color(0xffe08a),1-u);       // hottest at the wheel
+    else c.lerp(new T.Color(0x3fe08c),u);               // pressure builds outward
+    sys.geo.attributes.color.setXYZ(i,c.r,c.g,c.b);
+  }
+  pos.needsUpdate=true;
+  sys.geo.attributes.color.needsUpdate=true;
+}
+// Oil droplets: feed -> bearings -> drain
+const oilFlow=spiralFlow(0,0,1,0xffd23f,60,0.07);
+function flatColor(sys){
+  const c=sys.baseColor;
+  for(let i=0;i<sys.count;i++) sys.geo.attributes.color.setXYZ(i,c.r,c.g,c.b);
+  sys.geo.attributes.color.needsUpdate=true;
+}
+flatColor(oilFlow);
+function updateOil(t,opacity){
+  oilFlow.material.opacity=opacity;
+  if(opacity<=0.01) return;
+  const pos=oilFlow.geo.attributes.position;
+  for(let i=0;i<oilFlow.count;i++){
+    const u=fract(i/oilFlow.count+t*0.25);
+    let x,y,z;
+    if(u<0.35){ x=0; y=1.15-u*1.7; z=0.05; }
+    else if(u<0.7){ const a=(u-0.35)/0.35*Math.PI*4; x=Math.sin(a)*0.3; y=Math.cos(a)*0.3; z=Math.sin(a*1.3)*0.18; }
+    else { x=0; y=-0.3-(u-0.7)*2.2; z=0.05; }
+    pos.setXYZ(i,x,y,z);
+  }
+  pos.needsUpdate=true;
+}
+// Curved rotation arrows around each wheel
+function spinArrow(x,color){
+  const g=new T.Group(); g.position.x=x; turbo.add(g);
+  const arcMat=new T.MeshBasicMaterial({color,transparent:true,opacity:0});
+  const arc=new T.Mesh(new T.TorusGeometry(1.32,0.035,8,40,Math.PI*1.25),arcMat);
+  arc.rotation.y=Math.PI/2; g.add(arc);
+  const cone=new T.Mesh(new T.ConeGeometry(0.11,0.3,14),arcMat);
+  const a=Math.PI*1.25;
+  cone.position.set(0,Math.cos(a)*1.32,Math.sin(a)*1.32);
+  cone.rotation.x=a+Math.PI;
+  g.add(cone);
+  return {g,arcMat};
+}
+const turbineArrow=spinArrow(TX,0xff8a30);
+const compressorArrow=spinArrow(CX,0x4fd2ff);
+
+
+// ---- Extra detail: pistons, pipe arrows, bypass flow, seals ----
+const pistons=[];
+for(let i=0;i<4;i++){
+  const p=mesh(engine,new T.CylinderGeometry(0.16,0.16,0.22,20),steel,-0.55+i*0.36,0.25,0.28);
+  pistons.push(p);
+}
+// seal rings + thrust plate on the shaft
+for(const sx of [-0.62,0.62]){
+  const seal=mesh(turbo,new T.TorusGeometry(0.2,0.045,10,32),darkSteel,sx,0,0);
+  seal.rotation.y=Math.PI/2;
+}
+cylX(turbo,darkSteel,0.45,0,0,0.34,0.07,36); // thrust bearing plate
+// heat shield behind turbine wheel
+cylX(turbo,mat(0x8a6a4a,0.85,0.4),TX+0.42,0,0,0.92,0.05,48);
+
+// Moving direction arrows along the external pipes
+function pipeArrows(points,color){
+  const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+  const material=new T.MeshBasicMaterial({color,transparent:true,opacity:0,depthTest:false});
+  const cones=[];
+  for(let i=0;i<5;i++){
+    const cone=new T.Mesh(new T.ConeGeometry(0.11,0.32,14),material);
+    cone.renderOrder=11; root.add(cone); cones.push(cone);
+  }
+  return {curve,material,cones};
+}
+const exhaustArrows=pipeArrows([[-3.6,-1.95,0],[-2.85,-1.7,0],[-2.1,-1.25,0],[-1.75,-0.8,0]],0xff8a30);
+const intakeArrows=pipeArrows([[3.95,1.9,0],[3.15,1.72,0.1],[2.45,1.2,0.3],[1.95,0.6,0.45],[1.62,0.28,0.52]],0x53c8ff);
+const boostArrows=pipeArrows([[0.62,1.95,0.15],[1.55,1.55,0.2],[2.5,0.65,0.1],[3.05,-0.5,0],[3.3,-1.25,0]],0x3fe08c);
+function updateArrows(sys,t,opacity){
+  sys.material.opacity=opacity;
+  const v=new T.Vector3(),v2=new T.Vector3();
+  sys.cones.forEach((cone,i)=>{
+    const u=fract(i/sys.cones.length+t*0.22);
+    sys.curve.getPoint(u,v); sys.curve.getPoint(Math.min(1,u+0.03),v2);
+    cone.position.copy(v);
+    cone.lookAt(v2); cone.rotateX(Math.PI/2);
+    cone.visible=opacity>0.02;
+  });
+}
+// Wastegate bypass flow (only when the flapper opens)
+const bypassFlow=spiralFlow(0,0,1,0xffb066,70,0.09);
+flatColor(bypassFlow);
+function updateBypass(t,opacity){
+  bypassFlow.material.opacity=opacity;
+  if(opacity<=0.01) return;
+  const pos=bypassFlow.geo.attributes.position;
+  for(let i=0;i<bypassFlow.count;i++){
+    const u=fract(i/bypassFlow.count+t*0.3);
+    const x=lerp(TX-0.15,TX-0.95,u);
+    const y=lerp(-0.85,0.25,u)+Math.sin(u*Math.PI)*0.25;
+    pos.setXYZ(i,x,y,0.18+Math.sin(i*7.3)*0.05);
+  }
+  pos.needsUpdate=true;
+}
+
+
+// ---- Detail layer 3: nozzle/diffuser vanes, coolant, spring, pulses ----
+// Turbine nozzle ring: guide vanes aiming gas at the wheel
+for(let i=0;i<12;i++){
+  const holder=new T.Group(); holder.rotation.x=(i/12)*Math.PI*2; turbo.add(holder);
+  const vane=mesh(holder,new T.BoxGeometry(0.3,0.34,0.05),darkSteel,TX,1.02,0);
+  vane.rotation.y=0.7;
+}
+// Compressor diffuser vanes: slow the air, convert speed to pressure
+for(let i=0;i<14;i++){
+  const holder=new T.Group(); holder.rotation.x=(i/14)*Math.PI*2; turbo.add(holder);
+  const vane=mesh(holder,new T.BoxGeometry(0.26,0.3,0.04),steel,CX,1.04,0);
+  vane.rotation.y=-0.65;
+}
+// Coolant jacket flow around the center housing
+const coolantFlow=spiralFlow(0,0,1,0x38b6ff,80,0.075);
+flatColor(coolantFlow);
+function updateCoolant(t,opacity){
+  coolantFlow.material.opacity=opacity;
+  if(opacity<=0.01) return;
+  const pos=coolantFlow.geo.attributes.position;
+  for(let i=0;i<coolantFlow.count;i++){
+    const u=fract(i/coolantFlow.count+t*0.18);
+    const a=u*Math.PI*6;
+    pos.setXYZ(i,lerp(-0.45,0.45,u),Math.cos(a)*0.52,Math.sin(a)*0.52);
+  }
+  pos.needsUpdate=true;
+}
+// Actuator spring + diaphragm (moves when wastegate opens)
+const springPts=[];
+for(let i=0;i<=80;i++){
+  const u=i/80, a=u*Math.PI*10;
+  springPts.push([Math.cos(a)*0.2,Math.sin(a)*0.2,-0.12+u*0.24]);
+}
+const spring=tube(wastegate,steel,springPts,0.028);
+const diaphragm=mesh(wastegate,new T.CylinderGeometry(0.4,0.4,0.04,36),mat(0x2a2f36,0.2,0.8),0,0,0.05);
+diaphragm.rotation.x=Math.PI/2;
+// Torque pulse travelling along the shaft, turbine -> compressor
+const torquePulse=mesh(turbo,new T.SphereGeometry(0.21,20,14),
+  new T.MeshBasicMaterial({color:0xffd23f,transparent:true,opacity:0,depthTest:false}),0,0,0);
+torquePulse.renderOrder=12;
+// Intercooler core flow: hot in, cool out (color gradient)
+const coolerFlow=spiralFlow(0,0,1,0xffffff,90,0.08);
+turbo.remove(coolerFlow.geo?coolerFlow.geo:coolerFlow);
+function updateCoolerFlow(t,opacity){
+  coolerFlow.material.opacity=opacity;
+  if(opacity<=0.01) return;
+  const pos=coolerFlow.geo.attributes.position;
+  const hot=new T.Color(0xff8a30), cool=new T.Color(0x3fe08c);
+  for(let i=0;i<coolerFlow.count;i++){
+    const u=fract(i/coolerFlow.count+t*0.2);
+    const lane=(i%6)/5;
+    // root-space path through the core, converted approx to turbo-local
+    pos.setXYZ(i,3.5+u*0.75,-1.22-lane*0.45,0.12);
+    const c=hot.clone().lerp(cool,u);
+    coolerFlow.geo.attributes.color.setXYZ(i,c.r,c.g,c.b);
+  }
+  pos.needsUpdate=true;
+  coolerFlow.geo.attributes.color.needsUpdate=true;
+}
+// Exhaust pressure pulses travelling up the manifold
+const pulseRings=[];
+for(let i=0;i<4;i++){
+  const ring=new T.Mesh(new T.TorusGeometry(0.26,0.03,8,28),
+    new T.MeshBasicMaterial({color:0xffa040,transparent:true,opacity:0,depthTest:false}));
+  ring.renderOrder=11; root.add(ring); pulseRings.push(ring);
+}
+const manifoldCurve=new T.CatmullRomCurve3(
+  [[-3.6,-1.95,0],[-2.85,-1.7,0],[-2.1,-1.25,0],[-1.75,-0.8,0]].map(p=>new T.Vector3(...p)));
+
 // ---- Flow particles (deterministic) ----
 function flowSystem(points,color,count=90,size=0.075){
   const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
   const geo=new T.BufferGeometry();
   geo.setAttribute("position",new T.BufferAttribute(new Float32Array(count*3),3));
-  const material=new T.PointsMaterial({color,size,transparent:true,opacity:0,depthWrite:false});
-  const pts=new T.Points(geo,material); root.add(pts);
+  const material=new T.PointsMaterial({color,size,map:dotTex,transparent:true,opacity:0,depthWrite:false,depthTest:false});
+  const pts=new T.Points(geo,material); pts.renderOrder=10; root.add(pts);
   return {curve,geo,material,count};
 }
 const exhaustFlow=flowSystem([[-3.9,-2.0,0],[-2.6,-1.55,0],[-1.85,-0.6,0],[-1.8,0.35,0],[-2.6,0.3,0],[-4.2,0.8,0]],0xff7a26,110,0.15);
@@ -354,11 +580,14 @@ function updateFlow(sys,t,speed,opacity){
 // ---- Overlay (labels, captions, gauge) ----
 const ov=document.getElementById("overlay").getContext("2d");
 const captions=[
-  [0.2,3.9,"Ini turbocharger. Kita belah housing-nya untuk melihat isinya."],
-  [4.1,8.9,"Gas buang panas dari mesin memutar turbine wheel."],
-  [9.1,13.9,"Poros yang sama memutar compressor wheel di sisi lain."],
-  [14.1,18.9,"Udara dipampatkan, didinginkan intercooler, lalu masuk ke mesin."],
-  [19.1,23.9,"Oksigen lebih banyak, tenaga lebih besar. Wastegate menjaga boost tetap aman."],
+  [0.2,3.9,"Ini turbocharger. Bentuk aslinya: dua keong housing, satu poros."],
+  [4.1,7.9,"Kita belah housing-nya. Di dalam: turbine wheel, poros, bearing, compressor wheel."],
+  [8.1,14.9,"Gas buang 900°C masuk berputar mengikuti keong, menghantam turbine wheel."],
+  [15.1,20.9,"Turbine memutar poros sampai 160 ribu rpm. Bearing dilumasi oli bertekanan."],
+  [21.1,28.9,"Ujung poros yang sama memutar compressor. Udara terlempar keluar dan tertekan."],
+  [29.1,32.9,"Udara bertekanan didinginkan intercooler, lalu masuk ke mesin."],
+  [33.1,36.9,"Boost terlalu tinggi? Wastegate membuka, gas buang mem-bypass turbine."],
+  [37.1,39.9,"Gas buang jadi tenaga putar, udara jadi padat. Mesin jauh lebih bertenaga."],
 ];
 function text(str,x,y,size,color="#fff",align="left",weight=700,alpha=1){
   if(alpha<=0.01)return;
@@ -385,19 +614,28 @@ function drawOverlay(t,boost){
   g.addColorStop(0,"rgba(0,0,0,0)"); g.addColorStop(1,"rgba(0,0,0,.55)");
   ov.fillStyle=g; ov.fillRect(0,0,W,H);
 
-  const titleA=env(0,0.5,3.4,4.1,t);
+  const titleA=env(0,0.5,3.6,4.3,t);
   text("CARA KERJA",56,74,34,"#7fd0ff","left",800,titleA);
   text("TURBO MOBIL",54,138,76,"#ffffff","left",900,titleA);
   text("cutaway • gas buang → udara bertekanan",58,192,27,"#c8d6e2","left",600,titleA);
 
-  label("Turbine wheel",235,205,415,325,"#ffb066",env(3.8,4.5,8.6,9.3,t));
-  label("Gas buang",150,585,300,545,"#ff7a26",env(3.8,4.5,8.6,9.3,t));
-  label("Poros (shaft)",545,175,585,345,"#ffffff",env(8.8,9.5,13.6,14.3,t),"center");
-  label("Compressor wheel",865,200,735,340,"#7fd0ff",env(8.8,9.5,13.6,14.3,t),"center");
-  label("Udara masuk",905,105,945,205,"#53c8ff",env(13.8,14.5,18.6,19.3,t),"center");
-  label("Intercooler",1020,520,1065,548,"#3fe08c",env(13.8,14.5,18.6,19.3,t),"center");
-  label("Ke mesin",1085,395,1085,455,"#3fe08c",env(13.8,14.5,23.5,24,t),"center");
-  label("Wastegate",455,138,600,228,"#ffd166",env(18.8,19.5,23.5,24,t));
+  label("Turbine wheel",300,250,425,345,"#ff8a30",env(5.8,6.6,7.8,8.6,t));
+  label("Poros + bearing",545,165,590,340,"#ffd23f",env(5.8,6.6,7.8,8.6,t),"center");
+  label("Compressor wheel",865,195,740,340,"#7fd0ff",env(5.8,6.6,7.8,8.6,t),"center");
+  label("Actuator",400,125,520,215,"#ffd166",env(5.8,6.6,7.8,8.6,t));
+  label("Turbine housing (keong)",215,190,400,300,"#ffb066",env(7.8,8.6,14.6,15.4,t));
+  label("Turbine wheel",235,255,425,345,"#ff8a30",env(7.8,8.6,14.6,15.4,t));
+  label("Gas buang 900°C",140,585,295,540,"#ff7a26",env(7.8,8.6,14.6,15.4,t));
+  label("Poros (shaft)",500,150,585,340,"#ffffff",env(14.8,15.6,20.6,21.4,t),"center");
+  label("Ball bearing",430,470,565,395,"#ffd23f",env(14.8,15.6,20.6,21.4,t));
+  label("Oli bertekanan",745,140,655,250,"#ffd23f",env(14.8,15.6,20.6,21.4,t),"center");
+  label("Compressor wheel",865,195,740,340,"#7fd0ff",env(20.8,21.6,28.6,29.4,t),"center");
+  label("Udara masuk",905,105,945,205,"#53c8ff",env(20.8,21.6,28.6,29.4,t),"center");
+  label("Volute: tekanan naik",820,520,760,455,"#4fd2ff",env(20.8,21.6,28.6,29.4,t),"center");
+  label("Intercooler",1020,520,1065,548,"#3fe08c",env(28.8,29.6,32.6,33.4,t),"center");
+  label("Ke mesin",1085,395,1085,455,"#3fe08c",env(28.8,29.6,39.5,40,t),"center");
+  label("Wastegate actuator",400,125,520,215,"#ffd166",env(32.8,33.6,36.6,37.4,t));
+  label("Flapper membuka",250,470,395,430,"#ffd166",env(32.8,33.6,36.6,37.4,t));
 
   // Boost gauge
   const gx=1135,gy=118,r=64;
@@ -413,17 +651,38 @@ function drawOverlay(t,boost){
   ov.restore();
   text("BOOST",gx,gy+34,20,"#c8d6e2","center",700,0.95);
   text((boost*1.4).toFixed(1)+" bar",gx,gy+62,26,"#fff","center",800,0.95);
-  const rpm=Math.round(lerp(18000,165000,boost)/1000);
+  const rpm=Math.round(lerp(18000,160000,Math.min(1,boost/0.82))/1000);
   text(rpm+" rb rpm",gx,gy+94,21,"#7fd0ff","center",700,0.9);
 
   // Power bars (final phase)
-  const pa=env(18.8,19.6,23.6,24,t);
+  const pa=env(36.8,37.6,39.6,40,t);
   if(pa>0.01){
     text("Tenaga mesin",880,585,24,"#c8d6e2","left",700,pa);
     ov.save(); ov.globalAlpha=pa;
     ov.fillStyle="rgba(255,255,255,.18)"; ov.fillRect(880,605,300,20);
     ov.fillStyle="#3fe08c"; ov.fillRect(880,605,300*(0.45+0.55*boost),20);
     ov.restore();
+  }
+
+  // Live data panel: what changes inside, phase by phase
+  const panels=[
+    [7.8,15,"GAS BUANG","900°C → 650°C","energi panas + tekanan"],
+    [14.8,21,"POROS + BEARING",Math.round(lerp(18,160,Math.min(1,boost/0.82)))+" ribu rpm","oli bertekanan 3-5 bar"],
+    [20.8,29,"COMPRESSOR","1,0 → "+(1+boost*1.45).toFixed(1).replace(".",",")+" bar abs","udara makin padat"],
+    [28.8,33,"INTERCOOLER","150°C → 45°C","udara dingin = oksigen padat"],
+    [32.8,37,"WASTEGATE","flapper membuka","boost ditahan ±1,2 bar"],
+  ];
+  for(const [a,b,title,line1,line2] of panels){
+    const alpha=env(a,a+0.4,b-0.4,b,t);
+    if(alpha<=0.01) continue;
+    ov.save(); ov.globalAlpha=alpha*0.92;
+    ov.fillStyle="rgba(5,12,18,.82)";
+    ov.beginPath(); ov.roundRect(48,470,330,104,14); ov.fill();
+    ov.strokeStyle="rgba(127,208,255,.5)"; ov.lineWidth=2; ov.stroke();
+    ov.restore();
+    text(title,72,498,22,"#7fd0ff","left",800,alpha);
+    text(line1,72,528,29,"#ffffff","left",800,alpha);
+    text(line2,72,556,20,"#c8d6e2","left",600,alpha);
   }
 
   // Caption pill
@@ -446,36 +705,82 @@ function drawOverlay(t,boost){
 
 function seekTo(t){
   t=clamp(t,0,DUR-0.001);
-  const boost=smooth(3.5,17,t);
-  const cut=smooth(1.0,3.2,t);
+  // Phases: intro 0-4 | cutaway 4-8 | exhaust/turbine 8-15 | shaft/bearing 15-21
+  //         compressor 21-29 | intercooler 29-33 | wastegate 33-37 | summary 37-40
+  const boost=smooth(8,30,t)*(1-0.18*smooth(33,36,t));
+  const cut=smooth(4.2,7.2,t);
   cutPlane.constant=lerp(10,0.03,cut);
+  for(const m of cutMats) m.opacity=lerp(1,0.13,smooth(6.5,8.5,t));
 
-  const spin=t*(2.5+13*boost);
+  const spin=t*(2+16*boost);
   turbine.rotation.x=spin;
   compressor.rotation.x=spin;
   shaft.rotation.x=spin;
+  for(const b of bearingBalls){
+    const a=b.phase+spin*0.45;
+    b.ball.position.set(b.bx,Math.cos(a)*0.3,Math.sin(a)*0.3);
+  }
+  turbineArrow.g.rotation.x=-spin*0.35;
+  compressorArrow.g.rotation.x=-spin*0.35;
+  turbineArrow.arcMat.opacity=0.95*env(8,9,20,21.5,t);
+  compressorArrow.arcMat.opacity=0.95*env(21,22,32,33.5,t);
+  // wastegate flapper opens in its phase
+  flapper.rotation.z=-0.95*smooth(33.5,35,t)*(1-smooth(37.5,39,t));
 
-  turbineMat.emissiveIntensity=0.55*env(3.8,4.6,8.8,9.6,t)+0.18*boost;
-  compressorMat.emissiveIntensity=0.55*env(8.8,9.6,13.8,14.6,t)+0.1*boost;
-  housingHot.emissiveIntensity=0.05+0.3*boost;
-  pipeBoost.emissiveIntensity=0.5*env(13.8,14.6,18.8,19.6,t);
-  engineMat.emissiveIntensity=0.45*env(14.5,15.5,23.5,24,t);
-  hotLight.intensity=26*boost;
-  coolLight.intensity=16*env(8.8,10,18.8,20,t);
+  turbineMat.emissiveIntensity=0.6*env(8,9,14.5,15.5,t)+0.2*boost;
+  compressorMat.emissiveIntensity=0.6*env(21,22,28.5,29.5,t)+0.1*boost;
+  housingHot.emissiveIntensity=0.05+0.32*boost;
+  pipeBoost.emissiveIntensity=0.5*env(28.5,29.5,36,37,t);
+  engineMat.emissiveIntensity=0.45*env(29.5,30.5,39.5,40,t);
+  hotLight.intensity=28*boost;
+  coolLight.intensity=18*env(21,22.5,36,37.5,t);
 
-  updateFlow(exhaustFlow,t,0.16,0.95*env(3.6,4.4,23.5,24,t));
-  updateFlow(intakeFlow,t,0.2,0.95*env(8.6,9.4,23.5,24,t));
-  updateFlow(boostFlow,t,0.18,0.95*env(13.6,14.4,23.5,24,t));
+  updateFlow(exhaustFlow,t,0.16,0.95*env(7.6,8.6,39.5,40,t));
+  updateSpiral(turbineSpiral,t,0.14,0.98*env(7.8,8.8,39.5,40,t),true);
+  updateOil(t,0.98*env(14.6,15.6,39.5,40,t));
+  updateFlow(intakeFlow,t,0.2,0.95*env(20.6,21.6,39.5,40,t));
+  updateSpiral(compressorSpiral,t,0.14,0.98*env(20.8,21.8,39.5,40,t),false);
+  updateFlow(boostFlow,t,0.18,0.95*env(28.4,29.4,39.5,40,t));
+  updateArrows(exhaustArrows,t,0.95*env(7.6,8.6,39.5,40,t));
+  updateArrows(intakeArrows,t,0.95*env(20.6,21.6,39.5,40,t));
+  updateArrows(boostArrows,t,0.95*env(28.4,29.4,39.5,40,t));
+  updateBypass(t,0.98*env(33.4,34.2,37.2,38,t));
+  wastegate.position.x=-0.55+0.14*smooth(33.5,35,t)*(1-smooth(37.5,39,t));
+  pistons.forEach((p,i)=>{p.position.y=0.25+0.16*Math.sin(t*(3+9*boost)+i*Math.PI/2);});
+  updateCoolant(t,0.95*env(14.6,15.6,39.5,40,t));
+  updateCoolerFlow(t,0.98*env(28.4,29.4,39.5,40,t));
+  const wgOpen=smooth(33.5,35,t)*(1-smooth(37.5,39,t));
+  diaphragm.position.z=0.05+0.1*wgOpen;
+  spring.scale.z=1-0.35*wgOpen;
+  torquePulse.material.opacity=0.85*env(14.8,15.8,39.5,40,t);
+  torquePulse.position.x=lerp(TX,CX,fract(t*0.45));
+  pulseRings.forEach((ring,i)=>{
+    const u=fract(i/4+t*0.28);
+    manifoldCurve.getPoint(u,ring.position);
+    const tan=manifoldCurve.getTangent(u);
+    ring.lookAt(ring.position.clone().add(tan));
+    ring.material.opacity=0.9*env(7.6,8.6,39.5,40,t)*(1-u*0.5);
+    const sc=0.8+u*0.5; ring.scale.set(sc,sc,sc);
+  });
 
-  // Camera: gentle orbit + phase push-ins
-  const orbit=lerp(-0.14,0.16,smooth(0,24,t));
-  const dist=9.4-0.9*smooth(3.5,6,t)+0.6*smooth(18,21,t);
-  camera.position.set(Math.sin(orbit)*dist,2.1+0.5*Math.sin(t*0.22),Math.cos(orbit)*dist);
-  camera.lookAt(0.1,-0.1,0);
-  turbo.rotation.y=lerp(-1.18,-0.34,smooth(2.9,5.4,t))+0.05*Math.sin(t*0.3)*smooth(5.4,7,t);
-  const pipeA=smooth(4.6,6.2,t);
-  for(const m of [pipeHot,pipeCool,pipeBoost,rubber]) m.opacity=pipeA;
-  engine.visible=cooler.visible=t>4.4;
+  // Camera: intro reference angle, then phase zooms on the part being explained
+  turbo.rotation.y=lerp(-1.18,-0.34,smooth(3.6,6.4,t))+0.04*Math.sin(t*0.3)*smooth(6.4,8,t);
+  const pipeA=smooth(5.6,7.2,t);
+  for(const m of [pipeHot,pipeCool,pipeBoost,rubber]) m.opacity=pipeA*lerp(1,0.32,smooth(6.5,8.5,t));
+  engine.visible=cooler.visible=t>5.4;
+  const zooms=[
+    [0,9.4,0.1,0],[7,8.6,0,0],[9,7.0,-1.3,0.1],[15,7.4,-0.6,0],
+    [16.5,5.6,-0.35,0.25],[21,7.2,0.2,0],[22.5,6.8,0.75,0.1],
+    [29,8.8,0.6,-0.2],[33,7.6,-1.0,0.35],[37,9.2,0.1,0],[40,9.2,0.1,0],
+  ];
+  let dist=9.4,lx=0.1,ly=0;
+  for(let i=0;i<zooms.length-1;i++){
+    const [t0,d0,x0,y0]=zooms[i],[t1,d1,x1,y1]=zooms[i+1];
+    if(t>=t0&&t<=t1){const u=smooth(t0,t1,t);dist=lerp(d0,d1,u);lx=lerp(x0,x1,u);ly=lerp(y0,y1,u);break;}
+  }
+  const orbit=lerp(-0.1,0.14,smooth(6,40,t));
+  camera.position.set(lx+Math.sin(orbit)*dist,1.9+0.4*Math.sin(t*0.2),Math.cos(orbit)*dist);
+  camera.lookAt(lx,ly,0);
 
   renderer.render(scene,camera);
   drawOverlay(t,boost);
