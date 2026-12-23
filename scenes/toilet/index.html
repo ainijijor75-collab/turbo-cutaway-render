@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Your Toilet Has No Pump</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0a0f16}
+  #gl{position:absolute;inset:0}
+  #overlay{position:absolute;inset:0;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="gl"></div>
+<canvas id="overlay" width="1080" height="1920"></canvas>
+<script type="module">
+import * as T from "three";
+import { RoomEnvironment } from "/node_modules/three/examples/jsm/environments/RoomEnvironment.js";
+
+const W=1080,H=1920,DUR=44;
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const lerp=(a,b,t)=>a+(b-a)*t;
+const smooth=(a,b,t)=>{const x=clamp((t-a)/(b-a));return x*x*(3-2*x)};
+const env=(a,b,c,d,t)=>smooth(a,b,t)*(1-smooth(c,d,t));
+const fract=v=>v-Math.floor(v);
+
+const renderer=new T.WebGLRenderer({antialias:true,alpha:true});
+renderer.setSize(W,H,false); renderer.setPixelRatio(1);
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=T.PCFSoftShadowMap;
+document.getElementById("gl").appendChild(renderer.domElement);
+const scene=new T.Scene();
+scene.fog=new T.Fog(0x0a0f16,18,36);
+const pmrem=new T.PMREMGenerator(renderer);
+scene.environment=pmrem.fromScene(new RoomEnvironment(),0.04).texture;
+scene.environmentIntensity=0.6;
+const camera=new T.PerspectiveCamera(40,W/H,0.1,100);
+scene.add(new T.HemisphereLight(0xeaf4ff,0x141a22,1.15));
+const sun=new T.DirectionalLight(0xfff0dd,2.5);
+sun.position.set(-6,9,8); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); scene.add(sun);
+const rim=new T.DirectionalLight(0xa8ccff,1.4); rim.position.set(7,4,-6); scene.add(rim);
+
+function dotTexture(){
+  const c=document.createElement("canvas"); c.width=c.height=64;
+  const g=c.getContext("2d");
+  const grad=g.createRadialGradient(32,32,0,32,32,32);
+  grad.addColorStop(0,"rgba(255,255,255,1)"); grad.addColorStop(0.35,"rgba(255,255,255,0.85)");
+  grad.addColorStop(0.7,"rgba(255,255,255,0.28)"); grad.addColorStop(1,"rgba(255,255,255,0)");
+  g.fillStyle=grad; g.fillRect(0,0,64,64);
+  return new T.CanvasTexture(c);
+}
+const dotTex=dotTexture();
+function mat(color,metalness=0.3,roughness=0.45,extra={}){
+  return new T.MeshStandardMaterial({color,metalness,roughness,...extra});
+}
+const porcelain=mat(0xf4f7f9,0.08,0.22,{transparent:true,side:T.DoubleSide});
+const chrome=mat(0xc7d2da,0.95,0.22);
+const rubber=mat(0x8a2f2a,0.1,0.8);
+const plasticBlue=mat(0x2a7ab8,0.2,0.5);
+const waterMat=mat(0x3fa8d8,0.1,0.15,{transparent:true,opacity:0.75});
+const ghostMats=[porcelain];
+
+const root=new T.Group(); scene.add(root);
+const toilet=new T.Group(); toilet.position.y=-0.4; root.add(toilet);
+function mesh(parent,geo,material,x=0,y=0,z=0){
+  const m=new T.Mesh(geo,material);
+  m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true;
+  parent.add(m); return m;
+}
+function box(parent,material,w,h,d,x,y,z){return mesh(parent,new T.BoxGeometry(w,h,d),material,x,y,z);}
+function tube(parent,material,points,r){
+  const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+  return {mesh:mesh(parent,new T.TubeGeometry(curve,72,r,14),material),curve};
+}
+const ground=mesh(root,new T.PlaneGeometry(60,60),mat(0x11161f,0.1,0.95),0,-3.05,-0.5);
+ground.rotation.x=-Math.PI/2; ground.castShadow=false;
+// tile wall
+for(let i=0;i<6;i++) for(let j=0;j<8;j++)
+  box(root,mat((i+j)%2?0x18222e:0x1b2836,0.1,0.8),1.45,1.45,0.08,-3.6+i*1.48,-2.4+j*1.48,-2.6);
+
+// ---- Tank ----
+const tank=new T.Group(); tank.position.set(0,1.98,-1.15); toilet.add(tank);
+box(tank,porcelain,3.1,2.0,1.25,0,0,0);
+box(tank,porcelain,3.3,0.22,1.45,0,1.08,0); // lid
+const tankWater=box(tank,waterMat,2.85,1.15,1.05,0,-0.25,0);
+// handle + lever arm + chain + flapper
+const handle=new T.Group(); handle.position.set(-1.35,0.72,0.68); tank.add(handle);
+box(handle,chrome,0.55,0.13,0.16,-0.2,0,0.08);
+const leverArm=box(tank,chrome,1.5,0.07,0.07,-0.55,0.72,0.45);
+leverArm.rotation.z=0.06;
+const flapper=new T.Group(); flapper.position.set(0.15,-0.88,0.1); tank.add(flapper);
+mesh(flapper,new T.CylinderGeometry(0.42,0.48,0.14,28),rubber,0,0,0);
+mesh(tank,new T.CylinderGeometry(0.4,0.44,0.3,28),plasticBlue,0.15,-1.05,0.1); // flush valve seat
+const chainPts=[];
+for(let i=0;i<=20;i++){const u=i/20;chainPts.push([lerp(0.15,0.15,u),lerp(-0.8,0.68,u),0.28+Math.sin(u*Math.PI)*0.05]);}
+const chain=tube(tank,chrome,chainPts,0.022);
+// fill valve + float
+mesh(tank,new T.CylinderGeometry(0.13,0.13,1.7,18),plasticBlue,-1.05,-0.1,-0.2);
+const floatBall=mesh(tank,new T.SphereGeometry(0.34,24,18),plasticBlue,-1.05,0.35,0.25);
+floatBall.scale.set(1,0.85,1);
+box(tank,chrome,0.07,0.07,0.55,-1.05,0.62,0.02);
+// overflow tube
+mesh(tank,new T.CylinderGeometry(0.11,0.11,1.55,16),mat(0xe8eef2,0.1,0.5),0.75,-0.15,-0.25);
+
+// ---- Bowl + pedestal + trapway (S-bend) ----
+const bowlProfile=[[0.01,-1.15],[0.75,-1.15],[1.15,-0.75],[1.42,-0.15],[1.5,0.45],[1.42,0.72],[1.15,0.78]]
+  .map(p=>new T.Vector2(p[0],p[1]));
+const bowl=mesh(toilet,new T.LatheGeometry(bowlProfile,56),porcelain,0,0.15,0.55);
+bowl.scale.set(1,1,1.28);
+const seat=mesh(toilet,new T.TorusGeometry(1.28,0.17,14,56),porcelain,0,0.98,0.55);
+seat.rotation.x=Math.PI/2; seat.scale.set(1,1.28,0.55);
+const bowlWater=mesh(toilet,new T.CylinderGeometry(1.08,0.85,0.3,44),waterMat,0,0.45,0.55);
+bowlWater.scale.set(1,1,1.25);
+// pedestal
+box(toilet,porcelain,1.5,1.7,2.0,0,-1.75,-0.15);
+box(toilet,porcelain,2.0,0.28,2.6,0,-2.62,0.05);
+// trapway S-bend inside pedestal (visible in xray)
+const trap=tube(toilet,mat(0x9fd4e8,0.2,0.3,{transparent:true,opacity:0.9}),
+  [[0,0.1,0.75],[0,-0.55,0.35],[0,-0.35,-0.55],[0,0.35,-1.0],[0,-0.7,-1.25],[0,-2.2,-1.25],[0,-2.75,-0.9]],0.34);
+// siphon jet at front of bowl
+const jet=tube(toilet,plasticBlue,[[0,-0.35,1.55],[0,-0.05,1.25],[0,0.25,0.95]],0.13);
+// rim channel
+const rimChannel=mesh(toilet,new T.TorusGeometry(1.34,0.11,10,56),plasticBlue,0,0.82,0.55);
+rimChannel.rotation.x=Math.PI/2; rimChannel.scale.set(1,1.28,1);
+// supply line
+tube(toilet,chrome,[[-1.05,1.15,-1.35],[-1.6,0.2,-1.9],[-1.6,-2.6,-2.1]],0.07);
+
+// ---- Flow particles ----
+function flow(points,color,count=140,size=0.13){
+  const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+  const geo=new T.BufferGeometry();
+  geo.setAttribute("position",new T.BufferAttribute(new Float32Array(count*3),3));
+  const material=new T.PointsMaterial({color,size,map:dotTex,transparent:true,opacity:0,depthWrite:false,depthTest:false});
+  const pts=new T.Points(geo,material); pts.renderOrder=10; toilet.add(pts);
+  return {curve,geo,material,count};
+}
+const flushFlow=flow([[0.15,1.25,-1.05],[0.1,0.7,-0.4],[0,0.55,0.5],[0,0.1,0.75],[0,-0.55,0.35],[0,-0.35,-0.55],[0,0.35,-1.0],[0,-0.7,-1.25],[0,-2.2,-1.25],[0,-2.9,-0.9]],0x53c8ff,190,0.15);
+const jetFlow=flow([[0,-0.35,1.55],[0,-0.05,1.25],[0,0.3,0.8],[0,0.35,0.2],[0,0.1,0.7]],0xbfeaff,80,0.12);
+const refillFlow=flow([[-1.05,1.0,-1.35],[-1.05,2.6,-1.35],[-0.8,2.9,-1.1],[-0.4,2.2,-1.0]],0x7fd0ff,60,0.11);
+function updateFlow(sys,t,speed,opacity){
+  sys.material.opacity=opacity;
+  if(opacity<=0.01)return;
+  const pos=sys.geo.attributes.position, v=new T.Vector3();
+  for(let i=0;i<sys.count;i++){
+    const u=fract(i/sys.count+t*speed);
+    sys.curve.getPoint(u,v);
+    pos.setXYZ(i,v.x+Math.sin(i*12.9)*0.09,v.y+Math.cos(i*7.7)*0.09,v.z+Math.sin(i*5.3)*0.09);
+  }
+  pos.needsUpdate=true;
+}
+// suction arrows in trap
+const arrowMat=new T.MeshBasicMaterial({color:0xffb066,transparent:true,opacity:0,depthTest:false});
+const arrows=[];
+for(let i=0;i<4;i++){
+  const cone=new T.Mesh(new T.ConeGeometry(0.17,0.45,14),arrowMat);
+  cone.renderOrder=11; toilet.add(cone); arrows.push(cone);
+}
+
+// ---- Overlay: hook text frame 1, chunked captions, labels ----
+const ov=document.getElementById("overlay").getContext("2d");
+const chunks=[
+  [-0.3,2.2,"YOUR TOILET","HAS NO PUMP"],
+  [2.2,4.4,"SO WHAT PULLS","EVERYTHING DOWN?"],
+  [4.4,7.0,"PRESS THE HANDLE","CHAIN LIFTS FLAPPER"],
+  [7.0,10.0,"2 GALLONS RUSH IN","IN 3 SECONDS"],
+  [10.0,13.0,"THAT SURGE IS","THE WHOLE TRICK"],
+  [13.0,17.0,"WATER BLASTS THROUGH","A HIDDEN JET"],
+  [17.0,21.0,"FALLING WATER","CREATES SUCTION"],
+  [21.0,25.0,"THE BOWL EMPTIES","ITSELF"],
+  [25.0,29.0,"BUT HERE'S WHAT","NOBODY NOTICES"],
+  [29.0,33.0,"THE FLOAT REFILLS","EVERYTHING"],
+  [33.0,37.0,"NO MOTOR.","NO ELECTRICITY."],
+  [37.0,42.0,"JUST GRAVITY +","ONE CLEVER CURVE"],
+];
+function text(str,x,y,size,color="#fff",align="center",weight=850,alpha=1){
+  if(alpha<=0.01)return;
+  ov.save(); ov.globalAlpha=alpha;
+  ov.font=`${weight} ${size}px system-ui, Arial, sans-serif`;
+  ov.textAlign=align; ov.textBaseline="middle";
+  ov.shadowColor="rgba(0,0,0,.7)"; ov.shadowBlur=10;
+  ov.fillStyle=color; ov.fillText(str,x,y); ov.restore();
+}
+function label(str,x,y,tx,ty,color,alpha){
+  if(alpha<=0.01)return;
+  ov.save(); ov.globalAlpha=alpha;
+  ov.strokeStyle=color; ov.lineWidth=4;
+  ov.beginPath(); ov.moveTo(x,y); ov.lineTo(tx,ty); ov.stroke();
+  ov.fillStyle=color; ov.beginPath(); ov.arc(tx,ty,10,0,Math.PI*2); ov.fill();
+  ov.restore();
+  text(str,x,y-36,44,color,"center",800,alpha);
+}
+function drawOverlay(t){
+  ov.clearRect(0,0,W,H);
+  const g=ov.createRadialGradient(W/2,H/2,420,W/2,H/2,1250);
+  g.addColorStop(0,"rgba(0,0,0,0)"); g.addColorStop(1,"rgba(0,0,0,.5)");
+  ov.fillStyle=g; ov.fillRect(0,0,W,H);
+  // brand bug
+  text("WHY IT WORKS",W/2,120,40,"rgba(255,255,255,.85)","center",850,0.9);
+  label("Flapper",250,620,470,700,"#ff8a7a",env(4.2,5,9.6,10.4,t));
+  label("Siphon jet",820,980,610,1080,"#7fd0ff",env(12.8,13.6,20.6,21.4,t));
+  label("S-bend trap",250,1250,500,1180,"#ffb066",env(16.8,17.6,28.6,29.4,t));
+  label("Float",820,560,660,640,"#3fe08c",env(28.8,29.6,36.6,37.4,t));
+  for(const [a,b,l1,l2] of chunks){
+    const alpha=env(a,a+0.18,b-0.18,b,t)||(t<b&&a<0?1:0);
+    if(alpha<=0.01) continue;
+    const pop=1+0.06*Math.exp(-(t-a)*7);
+    ov.save(); ov.translate(W/2,1560); ov.scale(pop,pop); ov.translate(-W/2,-1560);
+    let fs=84; ov.font=`900 ${fs}px system-ui, Arial, sans-serif`;
+    while(Math.max(ov.measureText(l1).width,ov.measureText(l2).width)>W-90&&fs>40){fs-=4;ov.font=`900 ${fs}px system-ui, Arial, sans-serif`;}
+    text(l1,W/2,1505,fs,"#ffffff","center",900,alpha);
+    text(l2,W/2,1605,fs,"#ffb066","center",900,alpha);
+    ov.restore();
+  }
+  ov.fillStyle="rgba(255,255,255,.18)"; ov.fillRect(0,H-10,W,10);
+  ov.fillStyle="#53c8ff"; ov.fillRect(0,H-10,W*(t/42),10);
+}
+
+function seekTo(rawT){
+  const t=clamp(rawT,0,DUR-0.001)*42/44;
+  // Hook: already flushing at frame 1, xray opens fast
+  const xray=smooth(1.2,3.2,t);
+  for(const m of ghostMats) m.opacity=lerp(1,0.16,xray);
+  const flushCycle=fract(t/14); // flush repeats for loop feel
+  const flush=smooth(0.02,0.08,flushCycle)*(1-smooth(0.3,0.42,flushCycle));
+  const mainFlush=env(3.8,4.6,12,14,t)+env(17,18,26,28,t)*0.9;
+  const flowAmt=clamp(flush*0.85+mainFlush);
+  handle.rotation.z=-0.5*env(3.8,4.3,5.2,6,t);
+  flapper.rotation.x=-0.95*env(4.0,4.6,11,12.5,t);
+  flapper.position.y=-0.88+0.22*env(4.0,4.6,11,12.5,t);
+  tankWater.scale.y=lerp(1,0.35,env(4.4,8,28,34,t));
+  tankWater.position.y=lerp(-0.25,-0.62,env(4.4,8,28,34,t));
+  bowlWater.scale.y=lerp(1,0.25,env(17,21,30,35,t));
+  bowlWater.rotation.y=t*(0.4+2.4*flowAmt);
+  floatBall.position.y=lerp(0.35,-0.25,env(6,10,28,34,t));
+  updateFlow(flushFlow,t,0.32,0.98*flowAmt);
+  updateFlow(jetFlow,t,0.5,0.95*env(12.6,13.6,25,27,t));
+  updateFlow(refillFlow,t,0.4,0.95*env(28.6,29.6,39,40.5,t));
+  arrowMat.opacity=0.95*env(16.6,17.6,28,29.5,t);
+  const v=new T.Vector3(),v2=new T.Vector3();
+  arrows.forEach((cone,i)=>{
+    const u=fract(i/arrows.length+t*0.22);
+    trap.curve.getPoint(u,v); trap.curve.getPoint(Math.min(1,u+0.04),v2);
+    cone.position.copy(v); cone.lookAt(toilet.localToWorld(v2.clone()));
+    cone.rotateX(Math.PI/2); cone.visible=arrowMat.opacity>0.02;
+  });
+  toilet.rotation.y=lerp(-0.5,-0.22,smooth(0,6,t))+0.06*Math.sin(t*0.3);
+  const zooms=[[0,11.5,0.2],[6,10.6,0.5],[13,9.8,-0.1],[20,10.2,-0.5],[29,10.4,0.6],[42,11.2,0.2]];
+  let dist=11.5,ly=0.2;
+  for(let i=0;i<zooms.length-1;i++){
+    const [t0,d0,y0]=zooms[i],[t1,d1,y1]=zooms[i+1];
+    if(t>=t0&&t<=t1){const u=smooth(t0,t1,t);dist=lerp(d0,d1,u);ly=lerp(y0,y1,u);break;}
+  }
+  camera.position.set(Math.sin(0.14)*dist,2.0+0.25*Math.sin(t*0.2),Math.cos(0.14)*dist);
+  camera.lookAt(0,ly,0);
+  renderer.render(scene,camera);
+  drawOverlay(t);
+}
+window.seekTo=seekTo; window.render=seekTo; window.DUR=DUR;
+seekTo(0);
+window.READY=true;
+</script>
+</body>
+</html>
