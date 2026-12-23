@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Cara Kerja Kulkas — X-Ray</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#07090d}
+  #gl{position:absolute;inset:0}
+  #overlay{position:absolute;inset:0;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="gl"></div>
+<canvas id="overlay" width="1280" height="720"></canvas>
+<script type="module">
+import * as T from "three";
+import { RoomEnvironment } from "/node_modules/three/examples/jsm/environments/RoomEnvironment.js";
+
+const W=1280,H=720,DUR=40;
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const lerp=(a,b,t)=>a+(b-a)*t;
+const smooth=(a,b,t)=>{const x=clamp((t-a)/(b-a));return x*x*(3-2*x)};
+const env=(a,b,c,d,t)=>smooth(a,b,t)*(1-smooth(c,d,t));
+const fract=v=>v-Math.floor(v);
+
+const renderer=new T.WebGLRenderer({antialias:true,alpha:true});
+renderer.setSize(W,H,false); renderer.setPixelRatio(1);
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=T.PCFSoftShadowMap;
+document.getElementById("gl").appendChild(renderer.domElement);
+const scene=new T.Scene();
+scene.fog=new T.Fog(0x07090d,16,30);
+const pmrem=new T.PMREMGenerator(renderer);
+scene.environment=pmrem.fromScene(new RoomEnvironment(),0.04).texture;
+scene.environmentIntensity=0.55;
+const camera=new T.PerspectiveCamera(38,W/H,0.1,100);
+scene.add(new T.HemisphereLight(0xdfeaff,0x1a140e,1.1));
+const sun=new T.DirectionalLight(0xfff2df,2.4);
+sun.position.set(-5,8,7); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); scene.add(sun);
+const rim=new T.DirectionalLight(0x9fc4ff,1.4); rim.position.set(6,4,-6); scene.add(rim);
+const coldLight=new T.PointLight(0x53c8ff,0,8); coldLight.position.set(0,1.2,1.5); scene.add(coldLight);
+const hotLight=new T.PointLight(0xff6a1a,0,7); hotLight.position.set(0,-2,1); scene.add(hotLight);
+
+function dotTexture(){
+  const c=document.createElement("canvas"); c.width=c.height=64;
+  const g=c.getContext("2d");
+  const grad=g.createRadialGradient(32,32,0,32,32,32);
+  grad.addColorStop(0,"rgba(255,255,255,1)"); grad.addColorStop(0.35,"rgba(255,255,255,0.85)");
+  grad.addColorStop(0.7,"rgba(255,255,255,0.28)"); grad.addColorStop(1,"rgba(255,255,255,0)");
+  g.fillStyle=grad; g.fillRect(0,0,64,64);
+  return new T.CanvasTexture(c);
+}
+const dotTex=dotTexture();
+function mat(color,metalness=0.6,roughness=0.4,extra={}){
+  return new T.MeshStandardMaterial({color,metalness,roughness,...extra});
+}
+const stainless=mat(0xb9c2ca,0.9,0.34,{transparent:true});
+const bodySide=mat(0x8d99a3,0.8,0.45,{transparent:true});
+const liner=mat(0xe8eef2,0.05,0.6,{transparent:true});
+const darkPlastic=mat(0x22272d,0.2,0.7);
+const copper=mat(0xb87333,0.9,0.32,{emissive:0xff4400,emissiveIntensity:0});
+const steel=mat(0x9fb0bd,0.85,0.3);
+const blackMetal=mat(0x1c1f24,0.7,0.45,{transparent:true});
+const glassShelf=mat(0xbfe3f2,0.1,0.15,{transparent:true,opacity:0.4});
+const ghostMats=[stainless,bodySide,liner,blackMetal];
+
+const root=new T.Group(); scene.add(root);
+const fridge=new T.Group(); fridge.position.y=-0.15; root.add(fridge);
+function mesh(parent,geo,material,x=0,y=0,z=0){
+  const m=new T.Mesh(geo,material);
+  m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true;
+  parent.add(m); return m;
+}
+function box(parent,material,w,h,d,x,y,z){return mesh(parent,new T.BoxGeometry(w,h,d),material,x,y,z);}
+function tube(parent,material,points,r){
+  const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+  return mesh(parent,new T.TubeGeometry(curve,64,r,12),material);
+}
+const ground=mesh(root,new T.PlaneGeometry(70,70),mat(0x0b0f14,0.1,0.95),0,-2.62,-0.5);
+ground.rotation.x=-Math.PI/2; ground.castShadow=false;
+
+// ---- Fridge body: two-door, top freezer (proportions of a real unit) ----
+// Overall 2.3 wide, 4.9 tall, 2.1 deep. Freezer top 1/3.
+box(fridge,bodySide,2.3,4.9,0.14,0,0,-1.0);              // back panel
+box(fridge,bodySide,0.14,4.9,2.1,-1.08,0,0);             // left wall
+box(fridge,bodySide,0.14,4.9,2.1,1.08,0,0);              // right wall
+box(fridge,bodySide,2.3,0.14,2.1,0,2.38,0);              // top
+box(fridge,bodySide,2.3,0.18,2.1,0,-2.36,0);             // bottom
+box(fridge,liner,2.02,0.16,1.85,0,0.78,-0.05);           // freezer/fridge divider
+box(fridge,liner,2.02,3.0,0.1,0,-0.85,-0.9);             // inner back liner
+// compressor compartment grille at bottom back
+for(let i=0;i<7;i++) box(fridge,darkPlastic,1.9,0.05,0.04,0,-2.2+i*0.11,-1.09);
+
+// Doors on hinges (open during reveal)
+function makeDoor(height,cy,handleY){
+  const hinge=new T.Group(); hinge.position.set(-1.15,cy,1.05); fridge.add(hinge);
+  const door=box(hinge,stainless,2.3,height,0.16,1.15,0,0.08);
+  box(hinge,liner,2.02,height-0.24,0.1,1.15,0,-0.06);    // door liner
+  for(let i=0;i<3;i++) box(hinge,glassShelf,1.8,0.3,0.22,1.15,-height/2+0.45+i*(height/3),-0.18); // door bins
+  const handle=mesh(hinge,new T.CylinderGeometry(0.045,0.045,height*0.42,14),steel,2.08,handleY,0.3);
+  box(hinge,steel,0.06,0.06,0.2,2.08,handleY+height*0.2,0.2);
+  box(hinge,steel,0.06,0.06,0.2,2.08,handleY-height*0.2,0.2);
+  return hinge;
+}
+const freezerDoor=makeDoor(1.5,1.62,-0.42);
+const fridgeDoor=makeDoor(3.05,-0.72,1.18);
+// brand badge + temperature display on freezer door
+box(freezerDoor,darkPlastic,0.5,0.22,0.03,1.75,0.45,0.18);
+
+// Interior: shelves, crisper, food shapes
+for(let i=0;i<3;i++) box(fridge,glassShelf,1.95,0.05,1.5,0,-0.15-i*0.75,0.05);
+box(fridge,glassShelf,1.95,0.05,1.5,0,1.55,0.05);       // freezer shelf
+const crisper=box(fridge,mat(0x9fd8b4,0.05,0.4,{transparent:true,opacity:0.55}),1.8,0.55,1.4,0,-2.0,0.1);
+const foodCols=[0xb85450,0xc9a86a,0x6a9a7a,0xe8e4da,0x7a6a9a,0xb87a52];
+for(let i=0;i<14;i++){
+  const shelfY=[-0.02,-0.77,-1.52][i%3];
+  const fx=-0.8+(i*0.37)%1.6, fz=-0.35+(i*0.29)%0.9;
+  if(i%3===0) mesh(fridge,new T.CylinderGeometry(0.13,0.13,0.42,16),mat(foodCols[i%6],0.05,0.5),fx,shelfY+0.24,fz);
+  else box(fridge,mat(foodCols[i%6],0.05,0.55),0.26,0.34,0.26,fx,shelfY+0.2,fz);
+}
+for(let i=0;i<5;i++) box(fridge,mat(0xcfe8f5,0.05,0.5),0.42,0.3,0.5,-0.75+i*0.38,1.75,-0.2); // frozen packs
+
+// ---- Refrigeration circuit ----
+// Compressor: black hermetic dome bottom-back, motor + piston inside (xray)
+const compressor=new T.Group(); compressor.position.set(-0.55,-2.02,-0.62); fridge.add(compressor);
+const dome=mesh(compressor,new T.SphereGeometry(0.52,36,24),blackMetal,0,0,0);
+dome.scale.set(1.15,0.92,1.0);
+mesh(compressor,new T.CylinderGeometry(0.56,0.6,0.16,32),blackMetal,0,-0.42,0);
+const motor=mesh(compressor,new T.CylinderGeometry(0.3,0.3,0.42,24),mat(0x7a5a34,0.8,0.4),-0.12,-0.05,0);
+for(let i=0;i<10;i++){
+  const a=i/10*Math.PI*2;
+  box(compressor,copper,0.07,0.4,0.07,-0.12+Math.cos(a)*0.3,-0.05,Math.sin(a)*0.3);
+}
+const crank=mesh(compressor,new T.CylinderGeometry(0.07,0.07,0.5,14),steel,-0.12,0.28,0);
+const piston=mesh(compressor,new T.CylinderGeometry(0.17,0.17,0.22,20),steel,0.28,0.22,0);
+piston.rotation.z=Math.PI/2;
+const cylinderBlock=box(compressor,darkPlastic,0.42,0.44,0.44,0.3,0.22,0);
+cylinderBlock.material=mat(0x39434e,0.7,0.4,{transparent:true,opacity:0.5});
+const conrod=box(compressor,steel,0.42,0.07,0.07,0.05,0.25,0);
+tube(compressor,copper,[[0.45,0.35,0],[0.75,0.55,0.1],[1.0,0.4,0.15]],0.05); // discharge stub
+tube(compressor,copper,[[-0.5,0.3,0],[-0.8,0.55,-0.1]],0.06);               // suction stub
+
+// Condenser: serpentine coil on the back with fins
+const condenserPts=[];
+for(let row=0;row<9;row++){
+  const y=-1.55+row*0.42;
+  if(row%2===0){ condenserPts.push([-0.92,y,-1.18],[0.92,y,-1.18]); }
+  else { condenserPts.push([0.92,y,-1.18],[-0.92,y,-1.18]); }
+}
+tube(fridge,copper,condenserPts,0.045);
+for(let i=0;i<26;i++) box(fridge,darkPlastic,0.03,3.5,0.03,-0.92+i*0.074,0.15,-1.22);
+// Filter drier + capillary tube (long thin spiral)
+const drier=mesh(fridge,new T.CylinderGeometry(0.11,0.11,0.5,18),copper,0.85,-1.72,-0.95);
+drier.rotation.z=0.5;
+const capPts=[];
+for(let i=0;i<=90;i++){
+  const u=i/90, a=u*Math.PI*14;
+  capPts.push([0.72+Math.cos(a)*0.16,lerp(-1.6,1.15,u),-0.82+Math.sin(a)*0.16]);
+}
+tube(fridge,copper,capPts,0.022);
+// Evaporator: finned coil in freezer back + fan
+const evapPts=[];
+for(let row=0;row<6;row++){
+  const y=1.02+row*0.24;
+  if(row%2===0){ evapPts.push([-0.85,y,-0.78],[0.85,y,-0.78]); }
+  else { evapPts.push([0.85,y,-0.78],[-0.85,y,-0.78]); }
+}
+const evapMat=mat(0x9fd4e8,0.85,0.3,{emissive:0x1a6a9a,emissiveIntensity:0});
+tube(fridge,evapMat,evapPts,0.05);
+for(let i=0;i<22;i++) box(fridge,steel,0.025,1.35,0.16,-0.85+i*0.081,1.62,-0.78);
+const fan=new T.Group(); fan.position.set(0,1.68,-0.45); fridge.add(fan);
+mesh(fan,new T.TorusGeometry(0.42,0.05,10,36),darkPlastic);
+const fanBlades=new T.Group(); fan.add(fanBlades);
+for(let i=0;i<7;i++){
+  const holder=new T.Group(); holder.rotation.z=i/7*Math.PI*2; fanBlades.add(holder);
+  const blade=box(holder,mat(0xd7e6f2,0.2,0.5),0.3,0.17,0.03,0.24,0,0);
+  blade.rotation.x=0.6;
+}
+mesh(fan,new T.SphereGeometry(0.13,18,12),darkPlastic,0,0,0.03);
+// Suction line evaporator -> compressor, discharge compressor -> condenser
+tube(fridge,copper,[[-0.85,1.05,-0.78],[-1.0,0.2,-0.85],[-1.0,-1.2,-0.8],[-0.95,-1.75,-0.7]],0.055);
+tube(fridge,copper,[[0.05,-1.65,-0.5],[0.55,-1.6,-0.85],[0.92,-1.55,-1.1]],0.05);
+tube(fridge,copper,[[0.92,1.85,-1.18],[1.0,0.6,-1.05],[0.92,-1.45,-0.98]],0.045);
+
+// ---- Flow particles (soft round, xray-visible) ----
+function flow(points,color,count=110,size=0.1){
+  const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+  const geo=new T.BufferGeometry();
+  geo.setAttribute("position",new T.BufferAttribute(new Float32Array(count*3),3));
+  geo.setAttribute("color",new T.BufferAttribute(new Float32Array(count*3),3));
+  const material=new T.PointsMaterial({size,map:dotTex,transparent:true,opacity:0,depthWrite:false,depthTest:false,vertexColors:true});
+  const pts=new T.Points(geo,material); pts.renderOrder=10; fridge.add(pts);
+  return {curve,geo,material,count,base:new T.Color(color)};
+}
+const hotFlow=flow([[0.0,-1.62,-0.5],[0.55,-1.6,-0.85],[0.92,-1.55,-1.14],...condenserPts.slice(2),[1.0,0.6,-1.05],[0.9,-1.5,-0.95]],0xff5a26,150,0.11);
+const capFlow=flow(capPts,0xffb066,90,0.08);
+const coldFlow=flow(evapPts,0x53c8ff,130,0.11);
+const suctionFlow=flow([[-0.85,1.05,-0.78],[-1.0,0.2,-0.85],[-1.0,-1.2,-0.8],[-0.95,-1.75,-0.7],[-0.8,-1.85,-0.65]],0x7fd0ff,80,0.1);
+const airFlow=flow([[0,1.68,-0.3],[0.3,1.2,0.3],[0.55,0.4,0.55],[0.4,-0.7,0.6],[0,-1.7,0.5],[-0.5,-0.7,0.4],[-0.45,0.5,0.3],[-0.2,1.4,-0.1]],0xbfeaff,120,0.12);
+function updateFlow(sys,t,speed,opacity,colorTo){
+  sys.material.opacity=opacity;
+  if(opacity<=0.01) return;
+  const pos=sys.geo.attributes.position, col=sys.geo.attributes.color;
+  const v=new T.Vector3();
+  for(let i=0;i<sys.count;i++){
+    const u=fract(i/sys.count+t*speed);
+    sys.curve.getPoint(u,v);
+    pos.setXYZ(i,v.x+Math.sin(i*12.9)*0.03,v.y+Math.cos(i*7.7)*0.03,v.z);
+    const c=sys.base.clone();
+    if(colorTo) c.lerp(new T.Color(colorTo),u);
+    col.setXYZ(i,c.r,c.g,c.b);
+  }
+  pos.needsUpdate=true; col.needsUpdate=true;
+}
+// Direction arrows on the circuit
+function arrows(points,color){
+  const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+  const material=new T.MeshBasicMaterial({color,transparent:true,opacity:0,depthTest:false});
+  const cones=[];
+  for(let i=0;i<4;i++){
+    const cone=new T.Mesh(new T.ConeGeometry(0.1,0.3,14),material);
+    cone.renderOrder=11; fridge.add(cone); cones.push(cone);
+  }
+  return {curve,material,cones};
+}
+const hotArrows=arrows([[0.0,-1.62,-0.5],[0.92,-1.55,-1.14],[0.92,-0.3,-1.18],[-0.92,0.1,-1.18],[-0.92,0.95,-1.18],[0.92,1.8,-1.18]],0xff8a30);
+const coldArrows=arrows([[-0.85,1.05,-0.78],[0.85,1.28,-0.78],[-0.85,1.75,-0.78],[0.85,2.2,-0.78]],0x53c8ff);
+function updateArrows(sys,t,opacity){
+  sys.material.opacity=opacity;
+  const v=new T.Vector3(),v2=new T.Vector3();
+  sys.cones.forEach((cone,i)=>{
+    const u=fract(i/sys.cones.length+t*0.18);
+    sys.curve.getPoint(u,v); sys.curve.getPoint(Math.min(1,u+0.03),v2);
+    cone.position.copy(v); cone.lookAt(fridge.localToWorld(v2.clone()));
+    cone.rotateX(Math.PI/2); cone.visible=opacity>0.02;
+  });
+}
+
+// ---- Overlay ----
+const ov=document.getElementById("overlay").getContext("2d");
+const captions=[
+  [0.2,3.9,"Ini kulkas dua pintu. Di dalamnya ada siklus refrigerasi."],
+  [4.1,7.9,"Bodinya kita buat transparan. Lihat isi dan jalurnya."],
+  [8.1,13.9,"Kompresor memampatkan gas refrigeran jadi panas bertekanan tinggi."],
+  [14.1,19.9,"Di kondensor, panas dibuang ke ruangan. Gas jadi cairan."],
+  [20.1,25.9,"Lewat pipa kapiler sempit, tekanan dan suhu jatuh drastis."],
+  [26.1,32.9,"Evaporator menyerap panas freezer. Kipas meniup udara dingin."],
+  [33.1,36.9,"Termostat menjaga freezer -18°C dan kulkas 4°C."],
+  [37.1,39.9,"Kulkas tidak membuat dingin. Kulkas memindahkan panas keluar."],
+];
+function text(str,x,y,size,color="#fff",align="left",weight=700,alpha=1){
+  if(alpha<=0.01)return;
+  ov.save(); ov.globalAlpha=alpha;
+  ov.font=`${weight} ${size}px system-ui, Arial, sans-serif`;
+  ov.textAlign=align; ov.textBaseline="middle";
+  ov.shadowColor="rgba(0,0,0,.65)"; ov.shadowBlur=8;
+  ov.fillStyle=color; ov.fillText(str,x,y); ov.restore();
+}
+function label(str,x,y,tx,ty,color,alpha,align="left"){
+  if(alpha<=0.01)return;
+  ov.save(); ov.globalAlpha=alpha;
+  ov.strokeStyle=color; ov.lineWidth=2.5;
+  ov.beginPath(); ov.moveTo(x,y); ov.lineTo(tx,ty); ov.stroke();
+  ov.fillStyle=color; ov.beginPath(); ov.arc(tx,ty,6,0,Math.PI*2); ov.fill();
+  ov.restore();
+  text(str,x,y-22,27,color,align,750,alpha);
+}
+function drawOverlay(t){
+  ov.clearRect(0,0,W,H);
+  const g=ov.createRadialGradient(W/2,H/2,320,W/2,H/2,860);
+  g.addColorStop(0,"rgba(0,0,0,0)"); g.addColorStop(1,"rgba(0,0,0,.55)");
+  ov.fillStyle=g; ov.fillRect(0,0,W,H);
+  const titleA=env(0,0.5,3.6,4.3,t);
+  text("CARA KERJA",56,74,34,"#7fd0ff","left",800,titleA);
+  text("KULKAS",54,138,76,"#ffffff","left",900,titleA);
+  text("siklus refrigerasi • X-ray",58,192,27,"#c8d6e2","left",600,titleA);
+
+  label("Freezer -18°C",880,180,800,215,"#7fd0ff",env(4.5,5.3,7.8,8.6,t),"center");
+  label("Ruang kulkas 4°C",880,430,800,440,"#bfeaff",env(4.5,5.3,7.8,8.6,t),"center");
+  label("Kompresor",285,505,520,560,"#ffb066",env(7.8,8.6,13.6,14.4,t));
+  label("Motor + piston",240,420,500,525,"#ffd23f",env(7.8,8.6,13.6,14.4,t));
+  label("Kondensor (buang panas)",790,150,830,260,"#ff8a30",env(13.8,14.6,19.6,20.4,t),"center");
+  label("Filter drier",860,520,815,545,"#ffb066",env(19.8,20.6,25.6,26.4,t),"center");
+  label("Pipa kapiler",880,300,800,360,"#ffd166",env(19.8,20.6,25.6,26.4,t),"center");
+  label("Evaporator",285,165,560,205,"#53c8ff",env(25.8,26.6,32.6,33.4,t));
+  label("Kipas sirkulasi",285,300,640,250,"#bfeaff",env(25.8,26.6,32.6,33.4,t));
+  label("Termostat",880,250,790,300,"#3fe08c",env(32.8,33.6,36.6,37.4,t),"center");
+
+  const panels=[
+    [7.8,14,"KOMPRESOR","gas → 70°C, 12 bar","piston memampatkan refrigeran"],
+    [13.8,20,"KONDENSOR","70°C → 40°C","panas dibuang, gas jadi cairan"],
+    [19.8,26,"PIPA KAPILER","12 → 1,2 bar","tekanan jatuh, suhu anjlok"],
+    [25.8,33,"EVAPORATOR","-25°C menyerap panas","refrigeran menguap, freezer dingin"],
+    [32.8,37,"TERMOSTAT","freezer -18°C • kulkas 4°C","kompresor nyala-mati menjaga suhu"],
+  ];
+  for(const [a,b,title,l1,l2] of panels){
+    const alpha=env(a,a+0.4,b-0.4,b,t);
+    if(alpha<=0.01) continue;
+    ov.save(); ov.globalAlpha=alpha*0.92;
+    ov.fillStyle="rgba(5,12,18,.82)";
+    ov.beginPath(); ov.roundRect(48,470,360,104,14); ov.fill();
+    ov.strokeStyle="rgba(127,208,255,.5)"; ov.lineWidth=2; ov.stroke();
+    ov.restore();
+    text(title,72,498,22,"#7fd0ff","left",800,alpha);
+    text(l1,72,528,29,"#ffffff","left",800,alpha);
+    text(l2,72,556,20,"#c8d6e2","left",600,alpha);
+  }
+  for(const [a,b,str] of captions){
+    const alpha=env(a,a+0.35,b-0.35,b,t);
+    if(alpha<=0.01) continue;
+    ov.save(); ov.globalAlpha=alpha;
+    let fs=30; ov.font=`650 ${fs}px system-ui, Arial, sans-serif`;
+    while(ov.measureText(str).width>W-220 && fs>20){fs-=2; ov.font=`650 ${fs}px system-ui, Arial, sans-serif`;}
+    const w=Math.min(W-140,ov.measureText(str).width+56);
+    ov.fillStyle="rgba(5,10,16,.78)";
+    ov.beginPath(); ov.roundRect((W-w)/2,H-78,w,54,16); ov.fill();
+    ov.restore();
+    text(str,W/2,H-50,fs,"#ffffff","center",650,alpha);
+  }
+  ov.fillStyle="rgba(255,255,255,.18)"; ov.fillRect(0,H-6,W,6);
+  ov.fillStyle="#53c8ff"; ov.fillRect(0,H-6,W*(t/DUR),6);
+}
+
+function seekTo(t){
+  t=clamp(t,0,DUR-0.001);
+  const xray=smooth(4.6,7.4,t);
+  for(const m of ghostMats) m.opacity=lerp(1,0.13,xray);
+  const doorOpen=smooth(3.8,5.6,t)*(1-smooth(36.5,38.5,t)*0.4);
+  freezerDoor.rotation.y=-1.25*doorOpen;
+  fridgeDoor.rotation.y=-1.15*doorOpen;
+  fridge.rotation.y=lerp(-0.38,-0.22,smooth(0,7,t))+0.04*Math.sin(t*0.25)*smooth(7,10,t);
+
+  const running=0.35+0.65*smooth(7.5,10,t);
+  const cycle=t*(4+10*running);
+  piston.position.x=0.28+0.13*Math.sin(cycle*3);
+  conrod.rotation.z=0.35*Math.sin(cycle*3);
+  conrod.position.x=0.05+0.06*Math.sin(cycle*3);
+  crank.rotation.y=cycle*3;
+  motor.rotation.y=cycle*3;
+  fanBlades.rotation.z=t*(2+14*smooth(25,28,t));
+  compressor.position.y=-2.02+0.012*Math.sin(cycle*9)*running;
+  evapMat.emissiveIntensity=0.7*env(25.8,27,36,37,t);
+  copper.emissiveIntensity=0.25*env(7.8,9,19.6,20.6,t);
+  coldLight.intensity=22*env(25.8,27.5,38,39.5,t);
+  hotLight.intensity=18*env(7.8,9.5,19.6,21,t);
+
+  updateFlow(hotFlow,t,0.1,0.98*env(7.6,8.6,39.5,40,t),0xffd23f);
+  updateFlow(capFlow,t,0.16,0.98*env(19.6,20.6,39.5,40,t),0x53c8ff);
+  updateFlow(coldFlow,t,0.12,0.98*env(25.6,26.6,39.5,40,t),0xbfeaff);
+  updateFlow(suctionFlow,t,0.14,0.95*env(25.6,26.6,39.5,40,t));
+  updateFlow(airFlow,t,0.14,0.9*env(25.6,26.6,39.5,40,t));
+  updateArrows(hotArrows,t,0.95*env(13.6,14.6,39.5,40,t));
+  updateArrows(coldArrows,t,0.95*env(25.6,26.6,39.5,40,t));
+
+  const zooms=[
+    [0,11.4,0,0],[7,10.4,0,0],[9,8.6,-0.3,-1.45],[14,9.6,0.1,-0.3],
+    [20,9.2,0.4,-0.2],[26,9.4,0,0.65],[33,10.6,0,0],[40,11,0,0],
+  ];
+  let dist=11.4,lx=0,ly=0;
+  for(let i=0;i<zooms.length-1;i++){
+    const [t0,d0,x0,y0]=zooms[i],[t1,d1,x1,y1]=zooms[i+1];
+    if(t>=t0&&t<=t1){const u=smooth(t0,t1,t);dist=lerp(d0,d1,u);lx=lerp(x0,x1,u);ly=lerp(y0,y1,u);break;}
+  }
+  const orbit=lerp(-0.12,0.18,smooth(6,40,t));
+  camera.position.set(lx+Math.sin(orbit)*dist,1.7+0.35*Math.sin(t*0.2),Math.cos(orbit)*dist);
+  camera.lookAt(lx,ly,0);
+  renderer.render(scene,camera);
+  drawOverlay(t);
+}
+window.seekTo=seekTo; window.render=seekTo; window.DUR=DUR;
+seekTo(0);
+window.READY=true;
+</script>
+</body>
+</html>
